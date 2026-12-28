@@ -15,9 +15,14 @@ use super::jdtls::JdtLs;
 use super::rust_analyzer::RustAnalyzer;
 use super::{path_to_uri, uri_to_path, LspClient};
 
+/// Last `.`/`::`-separated segment of an FQN (the bare symbol name).
+pub(crate) fn last_segment(fqn: &str) -> &str {
+    fqn.rsplit(['.', ':']).next().unwrap_or(fqn)
+}
+
 /// Find the 0-based (line, character) of a Rust function's name within its
 /// span, by locating `fn <name>` in the symbol's source lines.
-fn find_rust_name_position(source: &str, symbol: &Symbol) -> Option<(u32, u32)> {
+pub(crate) fn find_rust_name_position(source: &str, symbol: &Symbol) -> Option<(u32, u32)> {
     let name = symbol.fqn.rsplit("::").next()?;
     let start = symbol.start_line.saturating_sub(1) as usize;
     let end = symbol.end_line.saturating_sub(1) as usize;
@@ -44,7 +49,7 @@ fn find_rust_name_position(source: &str, symbol: &Symbol) -> Option<(u32, u32)> 
 /// Find the 0-based (line, character) of a Java method/constructor name
 /// within its span: the first `<name>(` occurrence with identifier
 /// boundaries.
-fn find_java_name_position(source: &str, symbol: &Symbol) -> Option<(u32, u32)> {
+pub(crate) fn find_java_name_position(source: &str, symbol: &Symbol) -> Option<(u32, u32)> {
     let name = symbol.fqn.rsplit('.').next()?;
     let start = symbol.start_line.saturating_sub(1) as usize;
     let end = symbol.end_line.saturating_sub(1) as usize;
@@ -66,6 +71,50 @@ fn find_java_name_position(source: &str, symbol: &Symbol) -> Option<(u32, u32)> 
                 return Some((i as u32, character));
             }
             search_start = abs + name.len();
+        }
+    }
+    None
+}
+
+/// Find the 0-based (line, character) of a type's name within its span by
+/// locating `<keyword> <name>` (e.g. `struct Point`, `class User`) in the
+/// symbol's source lines. Used by rename for type declarations.
+pub(crate) fn find_kw_name_position(
+    source: &str,
+    symbol: &Symbol,
+    keywords: &[&str],
+) -> Option<(u32, u32)> {
+    let name = last_segment(&symbol.fqn);
+    let start = symbol.start_line.saturating_sub(1) as usize;
+    let end = symbol.end_line.saturating_sub(1) as usize;
+    for (i, line) in source.lines().enumerate().skip(start).take(end - start + 1) {
+        for kw in keywords {
+            let pat = format!("{} ", kw);
+            let Some(kp) = line.find(&pat) else {
+                continue;
+            };
+            let before_ok = line[..kp]
+                .chars()
+                .last()
+                .map(|c| !c.is_alphanumeric() && c != '_' && c != '$')
+                .unwrap_or(true);
+            if !before_ok {
+                continue;
+            }
+            let after = &line[kp + pat.len()..];
+            if !after.starts_with(name) {
+                continue;
+            }
+            let after_name = &after[name.len()..];
+            let boundary_ok = after_name
+                .chars()
+                .next()
+                .map(|c| !c.is_alphanumeric() && c != '_' && c != '$')
+                .unwrap_or(true);
+            if boundary_ok {
+                let character = line[..kp + pat.len()].chars().count() as u32;
+                return Some((i as u32, character));
+            }
         }
     }
     None

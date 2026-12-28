@@ -311,6 +311,24 @@ impl McpTools {
         }
     }
 
+    /// codenav_rename — rename a symbol and update all references via LSP.
+    /// Dry run by default (returns edits); apply=true writes them to disk.
+    pub fn rename(&self, id: String, new_name: String, apply: bool) -> serde_json::Value {
+        let symbol = match self.resolve_symbol(&id) {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match crate::rename::rename_symbol(
+            std::path::Path::new(&self.repo_root),
+            &symbol,
+            &new_name,
+            apply,
+        ) {
+            Ok(result) => json!(result),
+            Err(e) => json!({ "error": e.to_string() }),
+        }
+    }
+
     /// codenav_verify — check if proposed edit parses.
     /// The language is determined from the first symbol id's file extension,
     /// so the same tool works for every registered language.

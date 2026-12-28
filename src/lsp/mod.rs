@@ -259,6 +259,30 @@ impl LspClient {
         Ok(locations)
     }
 
+    /// Validate that the symbol at the position can be renamed.
+    pub fn prepare_rename(&mut self, uri: &str, line: u32, character: u32) -> Result<Value> {
+        self.request(
+            "textDocument/prepareRename",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character },
+            }),
+        )
+    }
+
+    /// Rename the symbol at the position to new_name. Returns a WorkspaceEdit
+    /// covering the declaration and all references (caller fixing).
+    pub fn rename(&mut self, uri: &str, line: u32, character: u32, new_name: &str) -> Result<Value> {
+        self.request(
+            "textDocument/rename",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character },
+                "newName": new_name,
+            }),
+        )
+    }
+
     pub fn shutdown(&mut self) -> Result<()> {
         let _ = self.request("shutdown", Value::Null);
         let _ = self.notify("exit", Value::Null);

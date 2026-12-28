@@ -113,6 +113,7 @@ Add to your MCP settings:
 | `codenav_expand` | Get full source spans for symbol IDs |
 | `codenav_deps` | Transitive call/import closure |
 | `codenav_impact` | What breaks if a symbol changes (callers, inheritance, tests) |
+| `codenav_rename` | Rename a symbol and update all references via LSP (dry run by default) |
 | `codenav_verify` | Check if proposed edit parses (syntax only) |
 
 ## For LLM agents
@@ -124,7 +125,10 @@ results (FQNs, source spans, signatures) rather than raw text matches.
 Use `codenav_impact` to see what breaks if you change a symbol (most
 meaningful on indexes built with `--lsp`, since reverse lookups need
 resolved edges). Use `codenav_verify` to check that a proposed edit
-parses in the target language.
+parses in the target language. Use `codenav_rename` to rename a symbol
+with caller fixing: it returns the LSP WorkspaceEdit as a dry run
+(`apply: false`, the default) or writes the changes to disk
+(`apply: true`). Rename needs the LSP backends above (Rust and Java).
 
 ## CLI Smoke Test
 

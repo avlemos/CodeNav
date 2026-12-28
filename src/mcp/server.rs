@@ -163,6 +163,19 @@ impl McpServer {
                                 }
                             },
                             {
+                                "name": "codenav_rename",
+                                "description": "Rename a symbol and update all references via LSP (dry run by default)",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": { "type": "string", "description": "Symbol ID or FQN" },
+                                        "new_name": { "type": "string" },
+                                        "apply": { "type": "boolean", "default": false, "description": "Write edits to files; default false returns edits only" }
+                                    },
+                                    "required": ["id", "new_name"]
+                                }
+                            },
+                            {
                                 "name": "codenav_verify",
                                 "description": "Verify proposed edit parses",
                                 "inputSchema": {
@@ -216,6 +229,12 @@ impl McpServer {
                         let id = arguments.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
                         let max_depth = arguments.get("max_depth").and_then(|v| v.as_u64()).map(|v| v as u32);
                         self.tools.impact(id, max_depth)
+                    }
+                    "codenav_rename" => {
+                        let id = arguments.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let new_name = arguments.get("new_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let apply = arguments.get("apply").and_then(|v| v.as_bool()).unwrap_or(false);
+                        self.tools.rename(id, new_name, apply)
                     }
                     "codenav_verify" => {
                         let ids: Vec<String> = arguments
