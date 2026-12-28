@@ -15,9 +15,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 use crate::lsp::enrich::{
-    find_java_name_position, find_kw_name_position, find_rust_name_position,
+    find_java_name_position, find_kw_name_position, find_python_name_position,
+    find_rust_name_position,
 };
 use crate::lsp::jdtls::JdtLs;
+use crate::lsp::pyright::Pyright;
 use crate::lsp::rust_analyzer::RustAnalyzer;
 use crate::lsp::{path_to_uri, uri_to_path, LspClient, Range};
 use crate::models::{Symbol, SymbolKind};
@@ -52,6 +54,7 @@ pub struct RenameResult {
 enum Backend {
     Rust(RustAnalyzer),
     Java(JdtLs),
+    Python(Pyright),
 }
 
 impl Backend {
@@ -59,6 +62,7 @@ impl Backend {
         match self {
             Backend::Rust(r) => &mut r.client,
             Backend::Java(j) => &mut j.client,
+            Backend::Python(p) => &mut p.client,
         }
     }
 
@@ -69,6 +73,9 @@ impl Backend {
             }
             Backend::Java(j) => {
                 let _ = j.shutdown();
+            }
+            Backend::Python(p) => {
+                let _ = p.shutdown();
             }
         }
     }
@@ -102,6 +109,15 @@ fn java_finder(symbol: &Symbol, source: &str) -> Option<(u32, u32)> {
         SymbolKind::Interface => find_kw_name_position(source, symbol, &["interface"]),
         SymbolKind::Enum => find_kw_name_position(source, symbol, &["enum"]),
         SymbolKind::Record => find_kw_name_position(source, symbol, &["record"]),
+        _ => None,
+    }
+}
+
+fn python_finder(symbol: &Symbol, source: &str) -> Option<(u32, u32)> {
+    match &symbol.kind {
+        SymbolKind::Method | SymbolKind::Constructor | SymbolKind::Class | SymbolKind::Enum => {
+            find_python_name_position(source, symbol)
+        }
         _ => None,
     }
 }
@@ -264,6 +280,8 @@ pub fn rename_symbol(
         ("rust", rust_finder)
     } else if ext == "java" {
         ("java", java_finder)
+    } else if ext == "py" {
+        ("python", python_finder)
     } else {
         anyhow::bail!(
             "Rename not supported for language '{}' (file {})",
@@ -272,10 +290,11 @@ pub fn rename_symbol(
         );
     };
 
-    let mut backend = if ext == "rs" {
-        Backend::Rust(RustAnalyzer::start(&repo_root)?)
-    } else {
-        Backend::Java(JdtLs::start(&repo_root)?)
+    let mut backend = match ext.as_str() {
+        "rs" => Backend::Rust(RustAnalyzer::start(&repo_root)?),
+        "java" => Backend::Java(JdtLs::start(&repo_root)?),
+        "py" => Backend::Python(Pyright::start(&repo_root)?),
+        _ => unreachable!(),
     };
 
     let client = backend.client();

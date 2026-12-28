@@ -15,8 +15,11 @@ use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
 use crate::db::Database;
-use crate::lsp::enrich::{find_java_name_position, find_rust_name_position};
+use crate::lsp::enrich::{
+    find_java_name_position, find_python_name_position, find_rust_name_position,
+};
 use crate::lsp::jdtls::JdtLs;
+use crate::lsp::pyright::Pyright;
 use crate::lsp::rust_analyzer::RustAnalyzer;
 use crate::lsp::{path_to_uri, LspClient};
 use crate::models::{SymbolKind};
@@ -47,6 +50,7 @@ pub struct TypecheckResult {
 enum Backend {
     Rust(RustAnalyzer),
     Java(JdtLs),
+    Python(Pyright),
 }
 
 impl Backend {
@@ -54,6 +58,7 @@ impl Backend {
         match self {
             Backend::Rust(r) => &mut r.client,
             Backend::Java(j) => &mut j.client,
+            Backend::Python(p) => &mut p.client,
         }
     }
 
@@ -64,6 +69,9 @@ impl Backend {
             }
             Backend::Java(j) => {
                 let _ = j.shutdown();
+            }
+            Backend::Python(p) => {
+                let _ = p.shutdown();
             }
         }
     }
@@ -83,11 +91,12 @@ pub fn typecheck_file(
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_string();
-    let (language_id, is_rust) = match ext.as_str() {
-        "rs" => ("rust", true),
-        "java" => ("java", false),
+    let language_id = match ext.as_str() {
+        "rs" => "rust",
+        "java" => "java",
+        "py" => "python",
         _ => anyhow::bail!(
-            "Typecheck not supported for language '{}' (file {}) — supported: rs, java",
+            "Typecheck not supported for language '{}' (file {}) — supported: rs, java, py",
             ext,
             file_rel_path
         ),
@@ -96,10 +105,11 @@ pub fn typecheck_file(
         .context(format!("Failed to read {}", abs_path.display()))?;
     let uri = path_to_uri(&abs_path);
 
-    let mut backend = if is_rust {
-        Backend::Rust(RustAnalyzer::start(&repo_root)?)
-    } else {
-        Backend::Java(JdtLs::start(&repo_root)?)
+    let mut backend = match language_id {
+        "rust" => Backend::Rust(RustAnalyzer::start(&repo_root)?),
+        "java" => Backend::Java(JdtLs::start(&repo_root)?),
+        "python" => Backend::Python(Pyright::start(&repo_root)?),
+        _ => unreachable!(),
     };
 
     // didOpen, then readiness gate: while the workspace loads, servers
@@ -112,16 +122,35 @@ pub fn typecheck_file(
         let symbols = db.get_symbols_by_file(file_rel_path)?;
         let mut probes: Vec<(u32, u32)> = Vec::new();
         for symbol in &symbols {
-            let pos = if is_rust {
-                if symbol.kind == SymbolKind::Method {
-                    find_rust_name_position(&content, symbol)
-                } else {
-                    None
+            let pos = match language_id {
+                "rust" => {
+                    if symbol.kind == SymbolKind::Method {
+                        find_rust_name_position(&content, symbol)
+                    } else {
+                        None
+                    }
                 }
-            } else if matches!(symbol.kind, SymbolKind::Method | SymbolKind::Constructor) {
-                find_java_name_position(&content, symbol)
-            } else {
-                None
+                "java" => {
+                    if matches!(symbol.kind, SymbolKind::Method | SymbolKind::Constructor) {
+                        find_java_name_position(&content, symbol)
+                    } else {
+                        None
+                    }
+                }
+                "python" => {
+                    if matches!(
+                        symbol.kind,
+                        SymbolKind::Method
+                            | SymbolKind::Constructor
+                            | SymbolKind::Class
+                            | SymbolKind::Enum
+                    ) {
+                        find_python_name_position(&content, symbol)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
             };
             if let Some(p) = pos {
                 probes.push(p);

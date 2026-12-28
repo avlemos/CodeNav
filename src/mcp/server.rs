@@ -192,6 +192,17 @@ impl McpServer {
                                 }
                             },
                             {
+                                "name": "codenav_typecheck",
+                                "description": "Semantic typecheck of a whole file via LSP diagnostics (Rust: rust-analyzer, Java: JDT LS, Python: pyright). Provide path or symbol id",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "path": { "type": "string", "description": "Repo-relative file path" },
+                                        "id": { "type": "string", "description": "Symbol ID or FQN (checks the file containing it)" }
+                                    }
+                                }
+                            },
+                            {
                                 "name": "codenav_verify",
                                 "description": "Verify proposed edit parses",
                                 "inputSchema": {
@@ -260,6 +271,11 @@ impl McpServer {
                         let new_name = arguments.get("new_name").and_then(|v| v.as_str()).map(|s| s.to_string());
                         let apply = arguments.get("apply").and_then(|v| v.as_bool()).unwrap_or(false);
                         self.tools.edit(id, op, new_body, source, new_name, apply)
+                    }
+                    "codenav_typecheck" => {
+                        let id = arguments.get("id").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        let path = arguments.get("path").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        self.tools.typecheck(id, path)
                     }
                     "codenav_verify" => {
                         let ids: Vec<String> = arguments

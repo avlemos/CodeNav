@@ -7,6 +7,7 @@
 
 pub mod enrich;
 pub mod jdtls;
+pub mod pyright;
 pub mod rust_analyzer;
 
 use anyhow::{Context, Result};
@@ -43,6 +44,9 @@ pub struct LspClient {
     /// Per-document didOpen versions, incremented on every didOpen so a
     /// re-open after a "content modified" error supersedes the old state.
     versions: HashMap<String, u32>,
+    /// Latest push diagnostics per URI, captured from
+    /// textDocument/publishDiagnostics notifications while pumping requests.
+    pending_diagnostics: HashMap<String, Vec<Value>>,
 }
 
 impl LspClient {
@@ -63,6 +67,7 @@ impl LspClient {
             reader: BufReader::new(stdout),
             next_id: 1,
             versions: HashMap::new(),
+            pending_diagnostics: HashMap::new(),
         })
     }
 
@@ -121,8 +126,21 @@ impl LspClient {
             if msg.get("method").is_some() && msg.get("id").is_some() {
                 let reply_id = msg.get("id").cloned().unwrap();
                 self.send(&json!({"jsonrpc": "2.0", "id": reply_id, "result": Value::Null}))?;
+                continue;
             }
-            // Notifications and unrelated messages: ignore.
+            // Capture push diagnostics notifications for later collection.
+            if msg.get("method").and_then(|m| m.as_str()) == Some("textDocument/publishDiagnostics") {
+                if let Some(params) = msg.get("params") {
+                    if let Some(uri) = params.get("uri").and_then(|u| u.as_str()) {
+                        if let Some(items) = params.get("diagnostics").and_then(|d| d.as_array()) {
+                            self.pending_diagnostics
+                                .insert(uri.to_string(), items.clone());
+                        }
+                    }
+                }
+                continue;
+            }
+            // Other notifications and unrelated messages: ignore.
         }
     }
 
@@ -145,6 +163,14 @@ impl LspClient {
                 }
             }),
         )?;
+        self.notify("initialized", json!({}))?;
+        Ok(())
+    }
+
+    /// Initialize with fully custom params. Needed by servers like pyright
+    /// that ignore rootUri unless workspaceFolders is provided.
+    pub fn initialize_with(&mut self, params: Value) -> Result<()> {
+        self.request("initialize", params)?;
         self.notify("initialized", json!({}))?;
         Ok(())
     }
@@ -260,6 +286,30 @@ impl LspClient {
         let locations: Vec<Location> =
             serde_json::from_value(result).context("Invalid references result")?;
         Ok(locations)
+    }
+
+    /// Collect push diagnostics for a document. Pumps the message loop with
+    /// lightweight hover requests (which also drains incoming notifications)
+    /// and returns the LATEST publishDiagnostics snapshot captured for `uri`.
+    /// Uses the push model so it works with both rust-analyzer and JDT LS
+    /// regardless of pull-diagnostics support. `attempts` bounds the total
+    /// pumping time (~500ms each); more attempts let late snapshots arrive.
+    pub fn collect_diagnostics(&mut self, uri: &str, attempts: usize) -> Result<Vec<Value>> {
+        for _ in 0..attempts {
+            let _ = self.request(
+                "textDocument/hover",
+                json!({
+                    "textDocument": { "uri": uri },
+                    "position": { "line": 0, "character": 0 },
+                }),
+            );
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Ok(self
+            .pending_diagnostics
+            .get(uri)
+            .cloned()
+            .unwrap_or_default())
     }
 
     /// Definition of the symbol at the given 0-based position.

@@ -245,6 +245,19 @@ impl Indexer {
         } else {
             Vec::new()
         };
+        let lsp_python_files: Vec<(PathBuf, String)> = if self.lsp_enabled {
+            pending
+                .get("py")
+                .map(|files| {
+                    files
+                        .iter()
+                        .map(|p| (p.file_path.clone(), p.rel_path.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
 
         if total_pending > 0 {
             // ---- Phase 2: parallel read + hash + parse, per language ----
@@ -394,6 +407,28 @@ impl Indexer {
                     }
                 }
                 Err(e) => eprintln!("  [phase 4: Java LSP enrichment failed: {:#}", e),
+            }
+        }
+        if self.lsp_enabled && !lsp_python_files.is_empty() {
+            let lsp_start = Instant::now();
+            if !self.quiet {
+                eprintln!(
+                    "  [phase 4: LSP enrichment] {} python files via pyright...",
+                    lsp_python_files.len()
+                );
+            }
+            match crate::lsp::enrich::enrich_python_edges(&self.db, &repo, &lsp_python_files) {
+                Ok(n) => {
+                    total_edges += n;
+                    if !self.quiet {
+                        eprintln!(
+                            "  [phase 4: LSP enrichment] +{} high-confidence edges in {}ms",
+                            n,
+                            lsp_start.elapsed().as_millis()
+                        );
+                    }
+                }
+                Err(e) => eprintln!("  [phase 4: Python LSP enrichment failed: {:#}", e),
             }
         }
 

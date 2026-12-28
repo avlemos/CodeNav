@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use tree_sitter::{Parser, Node};
 use crate::models::{Symbol, Edge, SymbolKind, EdgeType, Confidence, VerificationError};
-use super::{SourceParser, hash_content, collect_errors};
+use super::{SourceParser, EditSpans, TextSpan, doc_comment_adjacent, hash_content, collect_errors};
 
 pub struct PythonParser {
     parser: Parser,
@@ -481,6 +481,80 @@ impl SourceParser for PythonParser {
         let mut errors = Vec::new();
         collect_errors(tree.root_node(), &mut errors);
         Ok(errors)
+    }
+
+    fn edit_spans(&self, source: &str, symbol: &Symbol) -> Result<Option<EditSpans>> {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_python::LANGUAGE.into())
+            .context("Failed to set Python language")?;
+        let tree = parser.parse(source, None).context("Failed to parse")?;
+
+        let target_row = (symbol.start_line - 1) as usize;
+        let target_end_row = (symbol.end_line - 1) as usize;
+        let simple_name = symbol.fqn.rsplit('.').next().unwrap_or(&symbol.fqn);
+
+        // Find the declaration node matching the symbol's span and name.
+        let mut found = None;
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                stack.push(child);
+            }
+            if !matches!(node.kind(), "function_definition" | "class_definition")
+                || node.start_position().row != target_row
+                || node.end_position().row != target_end_row
+            {
+                continue;
+            }
+            if let Some(name_node) = node.child_by_field_name("name") {
+                if name_node.utf8_text(source.as_bytes())? == simple_name {
+                    found = Some(node);
+                    break;
+                }
+            }
+        }
+        let Some(node) = found else {
+            return Ok(None);
+        };
+
+        // Include immediately adjacent decorators in `full` (decorators of a
+        // decorated definition are previous siblings within the wrapper).
+        let mut full_start = node.start_byte();
+        let mut current = node;
+        while let Some(prev) = current.prev_named_sibling() {
+            if prev.kind() != "decorator" || !doc_comment_adjacent(prev, current, source) {
+                break;
+            }
+            full_start = prev.start_byte();
+            current = prev;
+        }
+
+        // Body block: first statement token .. last statement end. For
+        // replace_body the agent supplies the new body; the original
+        // indentation before the first statement is preserved.
+        let body = node.child_by_field_name("body").map(|b| TextSpan {
+            start: b.start_byte(),
+            end: b.end_byte(),
+        });
+
+        // Insert new members at the end of the class body block; edit.rs
+        // prefixes a newline when the insertion point doesn't follow one.
+        let type_insert = if node.kind() == "class_definition" {
+            node.child_by_field_name("body").map(|b| b.end_byte())
+        } else {
+            None
+        };
+
+        Ok(Some(EditSpans {
+            full: TextSpan {
+                start: full_start,
+                end: node.end_byte(),
+            },
+            body,
+            type_insert,
+        }))
     }
 }
 

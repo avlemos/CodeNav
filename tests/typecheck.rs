@@ -145,9 +145,10 @@ fn test_typecheck_java_clean_then_error() {
 fn test_typecheck_unsupported_language() {
     let repo = fixture("java-repo");
     let tools = indexed_tools(&repo);
-    // Extension check happens before any file read, so a nonexistent .py
-    // path is enough to exercise the unsupported-language error.
-    let result = tools.typecheck(None, Some("whatever.py".to_string()));
+    // Extension check happens before any file read, so a nonexistent
+    // unsupported-extension path is enough to exercise the error.
+    // (Python is supported now; Go is not.)
+    let result = tools.typecheck(None, Some("whatever.go".to_string()));
     assert!(
         result["error"]
             .as_str()

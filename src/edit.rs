@@ -121,9 +121,14 @@ pub fn edit_symbol(
                 .type_insert
                 .context("Type has no insertable body (e.g. unit/tuple struct)")?;
             let source = source.context("insert_method requires source")?;
-            // Insert at the start of the closing-brace line; the agent
-            // supplies the member source (indentation included).
-            let mut insertion = source.trim_end().to_string();
+            // Python insertion points can sit mid-line (end of the class
+            // body block), so prefix a newline when the offset doesn't
+            // follow one. Java/Rust offsets are line starts (no-op guard).
+            let mut insertion = String::new();
+            if offset > 0 && !content[..offset].ends_with('\n') {
+                insertion.push('\n');
+            }
+            insertion.push_str(source.trim_end());
             insertion.push('\n');
             let mut s = String::with_capacity(content.len() + insertion.len());
             s.push_str(&content[..offset]);

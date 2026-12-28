@@ -40,8 +40,10 @@ codenav index /path/to/repo --lsp --full
 ```
 
 LSP enrichment runs at index time and can take minutes on large repos
-(the workspace load plus one references request per function). v1
-backends: Rust (rust-analyzer) and Java (JDT LS).
+(the workspace load plus one references request per function). Backends:
+Rust (rust-analyzer), Java (JDT LS), and Python (pyright). On a 3,815-file
+multi-module Maven repo, a FULL LSP index takes ~1 hour — use incremental
+`codenav index --lsp` (changed files only) or `--watch --lsp` in practice.
 
 ### Watch mode (daemon)
 
@@ -73,6 +75,13 @@ codenav serve --repo /path/to/repo --db .codenav/index.db --watch
   Overrides: `CODENAV_JAVA` (java executable), `CODENAV_JDTLS_HOME`
   (JDT LS install dir). Java projects need a `pom.xml` or `build.gradle`
   for JDT LS to import them.
+- **Python**: pyright (npm):
+  ```bash
+  npm install --prefix ~/.local/share/codenav/pyright pyright
+  ```
+  Override: `CODENAV_PYRIGHT` (path to the pyright-langserver binary).
+  Python projects should have a `pyrightconfig.json` so imports resolve
+  (see `test/fixtures/python-repo` for an example).
 
 ### Search symbols
 
@@ -129,6 +138,7 @@ Add to your MCP settings:
 | `codenav_impact` | What breaks if a symbol changes (callers, inheritance, tests) |
 | `codenav_rename` | Rename a symbol and update all references via LSP (dry run by default) |
 | `codenav_edit` | AST edit ops (replace_body, insert_method, delete_method, rename) with parse check |
+| `codenav_typecheck` | Semantic errors for a whole file via LSP diagnostics (Rust, Java + Python) |
 | `codenav_verify` | Check if proposed edit parses (syntax only) |
 
 ## For LLM agents
@@ -143,13 +153,16 @@ resolved edges). Use `codenav_verify` to check that a proposed edit
 parses in the target language. Use `codenav_rename` to rename a symbol
 with caller fixing: it returns the LSP WorkspaceEdit as a dry run
 (`apply: false`, the default) or writes the changes to disk
-(`apply: true`). Rename needs the LSP backends above (Rust and Java). Use
+(`apply: true`). Rename and typecheck need the LSP backends above (Rust,
+Java, and Python). Use
 `codenav_edit` for AST-level edits: `replace_body` (new body, braces
 included), `insert_method` (into a type), `delete_method` (reports affected
 callers; call sites are never auto-modified), or `rename`. Every op is a
 dry run unless `apply: true`, and the file is only written when the result
 passes a whole-file parse check. After a write the index is incrementally
-reindexed.
+reindexed. Use `codenav_typecheck` (path or symbol id) for semantic
+errors — type mismatches, unresolved names — via LSP diagnostics; it
+complements `codenav_verify`, which checks syntax only.
 
 ## CLI Smoke Test
 

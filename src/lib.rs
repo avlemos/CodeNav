@@ -6,5 +6,6 @@ pub mod impact;
 pub mod rename;
 pub mod edit;
 pub mod watch;
+pub mod typecheck;
 pub mod indexer;
 pub mod mcp;

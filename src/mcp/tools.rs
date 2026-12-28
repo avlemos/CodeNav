@@ -380,6 +380,30 @@ impl McpTools {
         }
     }
 
+    /// codenav_typecheck — semantic errors for a whole file via LSP
+    /// diagnostics (Rust: rust-analyzer, Java: JDT LS). Provide `path`
+    /// (repo-relative) or `id` (symbol; its file is checked).
+    pub fn typecheck(&self, id: Option<String>, path: Option<String>) -> serde_json::Value {
+        let file = if let Some(p) = path {
+            p
+        } else if let Some(id) = id {
+            match self.resolve_symbol(&id) {
+                Ok(s) => s.file_path,
+                Err(e) => return e,
+            }
+        } else {
+            return json!({ "error": "typecheck requires id or path" });
+        };
+        match crate::typecheck::typecheck_file(
+            std::path::Path::new(&self.repo_root),
+            self.indexer.db(),
+            &file,
+        ) {
+            Ok(r) => json!(r),
+            Err(e) => json!({ "error": e.to_string() }),
+        }
+    }
+
     /// codenav_verify — check if proposed edit parses.
     /// The language is determined from the first symbol id's file extension,
     /// so the same tool works for every registered language.
