@@ -1,0 +1,332 @@
+use serde_json::json;
+use crate::indexer::Indexer;
+use crate::models::{SymbolCard, Outline, MemberInfo, ExpandedSpan, Dependency};
+
+pub struct McpTools {
+    indexer: Indexer,
+    repo_root: String,
+}
+
+impl McpTools {
+    pub fn new(indexer: Indexer, repo_root: String) -> Self {
+        McpTools { indexer, repo_root }
+    }
+
+    /// codenav_index — index a repo path
+    pub fn index(&mut self, repo_path: Option<String>, incremental: Option<bool>) -> serde_json::Value {
+        let path = repo_path.unwrap_or_else(|| self.repo_root.clone());
+        let incr = incremental.unwrap_or(true);
+        
+        match self.indexer.index_repo(&path, incr) {
+            Ok(result) => json!({
+                "indexed_files": result.indexed_files,
+                "new_symbols": result.new_symbols,
+                "new_edges": result.new_edges,
+                "duration_ms": result.duration_ms,
+            }),
+            Err(e) => json!({
+                "error": e.to_string(),
+            }),
+        }
+    }
+
+    /// codenav_search — search symbols
+    pub fn search(&self, query: String, kind: Option<String>, package: Option<String>, limit: Option<u32>) -> serde_json::Value {
+        let limit = limit.unwrap_or(20);
+        
+        match self.indexer.db().search_symbols(&query, kind.as_deref(), package.as_deref(), limit) {
+            Ok(symbols) => {
+                let mut results = Vec::new();
+                for symbol in symbols {
+                    let call_count = self.indexer.db().count_callers(&symbol.fqn).unwrap_or(0);
+                    results.push(SymbolCard {
+                        id: symbol.id,
+                        fqn: symbol.fqn,
+                        kind: symbol.kind.as_str().to_string(),
+                        file: symbol.file_path,
+                        start_line: symbol.start_line,
+                        end_line: symbol.end_line,
+                        signature: symbol.signature,
+                        javadoc_summary: symbol.javadoc_summary,
+                        call_count,
+                    });
+                }
+                json!({ "results": results })
+            }
+            Err(e) => json!({ "error": e.to_string() }),
+        }
+    }
+
+    /// codenav_outline — get class/interface outline
+    pub fn outline(&self, path: String) -> serde_json::Value {
+        // Try to find symbol by FQN or file path
+        let symbols = match self.indexer.db().search_symbols(&path, None, None, 1) {
+            Ok(s) => s,
+            Err(e) => return json!({ "error": e.to_string() }),
+        };
+        
+        if symbols.is_empty() {
+            // Try by file path
+            let file_symbols = match self.indexer.db().get_symbols_by_file(&path) {
+                Ok(s) => s,
+                Err(e) => return json!({ "error": e.to_string() }),
+            };
+            if file_symbols.is_empty() {
+                return json!({ "error": format!("Symbol not found: {}", path) });
+            }
+            // Find the top-level class in this file
+            let top_level = file_symbols.iter()
+                .find(|s| s.parent_id.is_none() && (s.kind == crate::models::SymbolKind::Class || s.kind == crate::models::SymbolKind::Interface))
+                .or_else(|| file_symbols.first());
+            return self.build_outline(top_level.unwrap());
+        }
+        
+        self.build_outline(&symbols[0])
+    }
+
+    fn build_outline(&self, symbol: &crate::models::Symbol) -> serde_json::Value {
+        let children = match self.indexer.db().get_children(&symbol.id) {
+            Ok(c) => c,
+            Err(e) => return json!({ "error": e.to_string() }),
+        };
+        
+        let imports = self.indexer.db().get_imports(&symbol.file_path).unwrap_or_default();
+        let superclass = self.indexer.db().get_extends(&symbol.id).ok().flatten();
+        let interfaces = self.indexer.db().get_implements(&symbol.id).unwrap_or_default();
+        
+        let members: Vec<MemberInfo> = children
+            .iter()
+            .map(|c| MemberInfo {
+                id: c.id.clone(),
+                kind: c.kind.as_str().to_string(),
+                name: c.fqn.split('.').last().unwrap_or(&c.fqn).to_string(),
+                signature: c.signature.clone(),
+                line_count: c.end_line - c.start_line + 1,
+            })
+            .collect();
+        
+        let outline = Outline {
+            fqn: symbol.fqn.clone(),
+            kind: symbol.kind.as_str().to_string(),
+            file: symbol.file_path.clone(),
+            imports,
+            superclass,
+            interfaces,
+            members,
+        };
+        
+        json!(outline)
+    }
+
+    /// codenav_expand — get full source spans
+    pub fn expand(&self, ids: Vec<String>) -> serde_json::Value {
+        let mut results = Vec::new();
+        
+        for id in ids {
+            match self.indexer.db().get_symbol_by_id(&id) {
+                Ok(Some(symbol)) => {
+                    // Read the source file
+                    let full_path = std::path::Path::new(&self.repo_root).join(&symbol.file_path);
+                    match std::fs::read_to_string(&full_path) {
+                        Ok(content) => {
+                            let lines: Vec<&str> = content.lines().collect();
+                            let start_idx = (symbol.start_line - 1) as usize;
+                            let end_idx = (symbol.end_line - 1) as usize;
+                            let source_text = lines
+                                .get(start_idx..=end_idx)
+                                .map(|l| l.join("\n"))
+                                .unwrap_or_default();
+                            
+                            results.push(ExpandedSpan {
+                                id: symbol.id,
+                                fqn: symbol.fqn,
+                                file: symbol.file_path,
+                                start_line: symbol.start_line,
+                                end_line: symbol.end_line,
+                                source: source_text,
+                            });
+                        }
+                        Err(e) => {
+                            return json!({ "error": format!("Failed to read file: {}", e) });
+                        }
+                    }
+                }
+                Ok(None) => {
+                    return json!({ "error": format!("Symbol not found: {}", id) });
+                }
+                Err(e) => {
+                    return json!({ "error": e.to_string() });
+                }
+            }
+        }
+        
+        json!({ "results": results })
+    }
+
+    /// codenav_deps — transitive dependency closure
+    pub fn deps(&self, id: String, direction: String, max_depth: Option<u32>) -> serde_json::Value {
+        let max_depth = max_depth.unwrap_or(3);
+        
+        // First, find the symbol
+        let symbol = match self.indexer.db().get_symbol_by_id(&id) {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                // Try by FQN
+                let symbols = self.indexer.db().search_symbols(id.split('#').next().unwrap_or(&id), None, None, 1).unwrap_or_default();
+                if symbols.is_empty() {
+                    return json!({ "error": format!("Symbol not found: {}", id) });
+                }
+                symbols[0].clone()
+            }
+            Err(e) => return json!({ "error": e.to_string() }),
+        };
+        
+        let mut results = Vec::new();
+        let mut visited = std::collections::HashSet::new();
+        
+        match direction.as_str() {
+            "callers" => {
+                self.collect_callers(&symbol.fqn, 0, max_depth, &mut visited, &mut results);
+            }
+            "callees" => {
+                self.collect_callees(&symbol.id, 0, max_depth, &mut visited, &mut results);
+            }
+            "imports" => {
+                let imports = self.indexer.db().get_imports(&symbol.file_path).unwrap_or_default();
+                for imp in imports.iter() {
+                    if let Ok(symbols) = self.indexer.db().search_symbols(imp, None, None, 1) {
+                        if let Some(s) = symbols.first() {
+                            results.push(Dependency {
+                                id: s.id.clone(),
+                                fqn: s.fqn.clone(),
+                                kind: s.kind.as_str().to_string(),
+                                depth: 1,
+                                edge_type: "import".to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+            "imported_by" => {
+                // Find all files that import this symbol's package
+                let package = symbol.package_name.clone().unwrap_or_default();
+                // This is complex; for v0, return empty
+                let _ = package;
+            }
+            _ => {
+                return json!({ "error": format!("Unknown direction: {}", direction) });
+            }
+        }
+        
+        json!({ "results": results })
+    }
+
+    fn collect_callers(&self, target_fqn: &str, depth: u32, max_depth: u32, visited: &mut std::collections::HashSet<String>, results: &mut Vec<Dependency>) {
+        if depth >= max_depth {
+            return;
+        }
+        
+        if let Ok(edges) = self.indexer.db().get_edges_to(target_fqn) {
+            for edge in edges {
+                if edge.edge_type != crate::models::EdgeType::Call {
+                    continue;
+                }
+                if visited.contains(&edge.source_id) {
+                    continue;
+                }
+                visited.insert(edge.source_id.clone());
+                
+                if let Ok(Some(symbol)) = self.indexer.db().get_symbol_by_id(&edge.source_id) {
+                    results.push(Dependency {
+                        id: symbol.id.clone(),
+                        fqn: symbol.fqn.clone(),
+                        kind: symbol.kind.as_str().to_string(),
+                        depth: depth + 1,
+                        edge_type: "call".to_string(),
+                    });
+                    self.collect_callers(&symbol.fqn, depth + 1, max_depth, visited, results);
+                }
+            }
+        }
+    }
+
+    fn collect_callees(&self, source_id: &str, depth: u32, max_depth: u32, visited: &mut std::collections::HashSet<String>, results: &mut Vec<Dependency>) {
+        if depth >= max_depth {
+            return;
+        }
+        
+        if let Ok(edges) = self.indexer.db().get_edges_from(source_id) {
+            for edge in edges {
+                if edge.edge_type != crate::models::EdgeType::Call {
+                    continue;
+                }
+                if visited.contains(&edge.target_fqn) {
+                    continue;
+                }
+                visited.insert(edge.target_fqn.clone());
+                
+                // Try to resolve target
+                if let Ok(symbols) = self.indexer.db().search_symbols(&edge.target_fqn, None, None, 1) {
+                    if let Some(symbol) = symbols.first() {
+                        results.push(Dependency {
+                            id: symbol.id.clone(),
+                            fqn: symbol.fqn.clone(),
+                            kind: symbol.kind.as_str().to_string(),
+                            depth: depth + 1,
+                            edge_type: "call".to_string(),
+                        });
+                        self.collect_callees(&symbol.id, depth + 1, max_depth, visited, results);
+                    }
+                }
+            }
+        }
+    }
+
+    /// codenav_verify — check if proposed edit parses.
+    /// The language is determined from the first symbol id's file extension,
+    /// so the same tool works for every registered language.
+    pub fn verify(&self, ids: Vec<String>, proposed_body: String) -> serde_json::Value {
+        let Some(first_id) = ids.first() else {
+            return json!({ "error": "verify requires at least one symbol id to determine the language" });
+        };
+
+        // Resolve the symbol (by ID, or by FQN if no hash suffix was given)
+        let symbol = match self.indexer.db().get_symbol_by_id(first_id) {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                let fqn = first_id.split('#').next().unwrap_or(first_id);
+                let found = self
+                    .indexer
+                    .db()
+                    .search_symbols(fqn, None, None, 1)
+                    .unwrap_or_default();
+                if found.is_empty() {
+                    return json!({ "error": format!("Symbol not found: {}", first_id) });
+                }
+                found[0].clone()
+            }
+            Err(e) => return json!({ "error": e.to_string() }),
+        };
+
+        let ext = std::path::Path::new(&symbol.file_path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("");
+
+        let parser = match self.indexer.registry().create(ext) {
+            Ok(p) => p,
+            Err(e) => return json!({ "error": e.to_string() }),
+        };
+
+        match parser.verify_snippet(&proposed_body) {
+            Ok(errors) => {
+                if errors.is_empty() {
+                    json!({ "valid": true, "errors": [], "language": parser.language() })
+                } else {
+                    json!({ "valid": false, "errors": errors, "language": parser.language() })
+                }
+            }
+            Err(e) => json!({ "error": e.to_string() }),
+        }
+    }
+}

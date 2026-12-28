@@ -1,0 +1,164 @@
+use codenav::indexer::Indexer;
+use codenav::mcp::tools::McpTools;
+use codenav::parser::ParserRegistry;
+use std::path::PathBuf;
+
+fn fixtures_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test/fixtures")
+}
+
+fn python_repo() -> String {
+    fixtures_root()
+        .join("python-repo")
+        .to_string_lossy()
+        .to_string()
+}
+
+#[test]
+fn test_registry_defaults() {
+    let registry = ParserRegistry::with_defaults();
+    assert!(registry.supports("java"), "Expected java registered");
+    assert!(registry.supports("py"), "Expected py registered");
+    assert!(!registry.supports("rb"), "Expected rb NOT registered");
+    assert!(registry.create("java").is_ok());
+    assert!(registry.create("py").is_ok());
+    assert!(registry.create("rb").is_err(), "Expected unknown extension to fail");
+    println!("Registered extensions: {:?}", registry.extensions());
+}
+
+#[test]
+fn test_index_python_repo() {
+    let repo = python_repo();
+    let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
+    let result = indexer.index_repo(&repo, false).expect("Failed to index");
+    
+    assert!(result.indexed_files >= 3, "Expected 3 python files, got {}", result.indexed_files);
+    assert!(result.new_symbols > 0, "Expected python symbols");
+    println!("Python index: {} files, {} symbols, {} edges in {}ms",
+        result.indexed_files, result.new_symbols, result.new_edges, result.duration_ms);
+    
+    let tools = McpTools::new(indexer, repo);
+    
+    // Class with docstring -> javadoc_summary from docstring
+    let res = tools.search("BaseService".to_string(), Some("class".to_string()), None, Some(5));
+    let results = res["results"].as_array().expect("Expected results");
+    let base = results.iter()
+        .find(|r| r["fqn"].as_str() == Some("com.example.core.BaseService"))
+        .expect("Expected com.example.core.BaseService class");
+    assert_eq!(base["javadoc_summary"].as_str(), Some("Base service with common behavior."));
+    
+    // Enum detection (Status(Enum))
+    let res = tools.search("Status".to_string(), Some("enum".to_string()), None, Some(5));
+    let results = res["results"].as_array().expect("Expected results");
+    assert!(!results.is_empty(), "Expected Status enum");
+    
+    // Nested class: UserService.Address
+    let res = tools.search("Address".to_string(), Some("class".to_string()), None, Some(5));
+    let results = res["results"].as_array().expect("Expected results");
+    let nested = results.iter()
+        .find(|r| r["fqn"].as_str() == Some("com.example.core.UserService.Address"))
+        .expect("Expected nested class com.example.core.UserService.Address");
+    assert_eq!(nested["javadoc_summary"].as_str(), Some("Nested address class."));
+    
+    // __init__ maps to constructor
+    let res = tools.search("__init__".to_string(), Some("constructor".to_string()), None, Some(10));
+    let results = res["results"].as_array().expect("Expected results");
+    assert!(!results.is_empty(), "Expected __init__ constructors");
+    
+    // Methods
+    let res = tools.search("get_name".to_string(), Some("method".to_string()), None, Some(5));
+    let results = res["results"].as_array().expect("Expected results");
+    assert!(!results.is_empty(), "Expected get_name method");
+    
+    // Class-level field
+    let res = tools.search("version".to_string(), Some("field".to_string()), None, Some(5));
+    let results = res["results"].as_array().expect("Expected results");
+    assert!(!results.is_empty(), "Expected version field");
+}
+
+#[test]
+fn test_mixed_repo_indexing() {
+    // Index the whole fixtures root: java-repo (9 files) + python-repo (3 files)
+    let root = fixtures_root().to_string_lossy().to_string();
+    let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
+    let result = indexer.index_repo(&root, false).expect("Failed to index");
+    
+    assert!(result.indexed_files >= 12,
+        "Expected at least 12 mixed files (9 java + 3 python), got {}", result.indexed_files);
+    
+    let tools = McpTools::new(indexer, root);
+    
+    // Java symbols present
+    let res = tools.search("User".to_string(), Some("class".to_string()), None, Some(10));
+    let results = res["results"].as_array().expect("Expected results");
+    assert!(results.iter().any(|r| r["fqn"].as_str() == Some("com.example.core.User")),
+        "Expected Java class com.example.core.User in mixed index");
+    
+    // Python symbols present
+    let res = tools.search("BaseService".to_string(), Some("class".to_string()), None, Some(10));
+    let results = res["results"].as_array().expect("Expected results");
+    assert!(results.iter().any(|r| r["fqn"].as_str() == Some("com.example.core.BaseService")),
+        "Expected Python class com.example.core.BaseService in mixed index");
+    
+    println!("Mixed repo: {} files indexed across languages", result.indexed_files);
+}
+
+#[test]
+fn test_verify_python_snippet() {
+    let repo = python_repo();
+    let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
+    indexer.index_repo(&repo, false).expect("Failed to index");
+    let tools = McpTools::new(indexer, repo);
+    
+    let res = tools.search("get_name".to_string(), Some("method".to_string()), None, Some(1));
+    let id = res["results"][0]["id"].as_str().expect("Expected id").to_string();
+    
+    // Valid Python
+    let ok = tools.verify(vec![id.clone()], "return self.name".to_string());
+    assert_eq!(ok["valid"].as_bool(), Some(true), "Expected valid Python, got: {}", ok);
+    assert_eq!(ok["language"].as_str(), Some("python"));
+    
+    // Invalid Python (unclosed paren)
+    let bad = tools.verify(vec![id], "return (".to_string());
+    assert_eq!(bad["valid"].as_bool(), Some(false), "Expected invalid Python");
+    let errors = bad["errors"].as_array().expect("Expected errors");
+    assert!(!errors.is_empty(), "Expected syntax errors");
+    println!("Python verify: valid snippet ok, invalid snippet rejected with {} errors", errors.len());
+}
+
+#[test]
+fn test_verify_requires_symbol_id() {
+    let repo = python_repo();
+    let indexer = Indexer::in_memory().expect("Failed to create indexer");
+    let tools = McpTools::new(indexer, repo);
+    
+    let result = tools.verify(vec![], "return x".to_string());
+    assert!(result.get("error").is_some(), "Expected error when no symbol id given");
+}
+
+#[test]
+fn test_unknown_extension_skipped() {
+    let dir = tempfile::tempdir().expect("Failed to create temp dir");
+    std::fs::write(dir.path().join("script.rb"), "puts 'hi'").expect("Failed to write");
+    std::fs::write(dir.path().join("notes.txt"), "hello").expect("Failed to write");
+    
+    let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
+    let result = indexer
+        .index_repo(dir.path().to_str().unwrap(), false)
+        .expect("Failed to index");
+    assert_eq!(result.indexed_files, 0, "Expected no files indexed for unknown extensions");
+}
+
+#[test]
+fn test_incremental_python_reindex() {
+    let repo = python_repo();
+    let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
+    
+    let first = indexer.index_repo(&repo, false).expect("Failed to index");
+    assert!(first.indexed_files >= 3);
+    
+    // Second run: no changes -> nothing to do
+    let second = indexer.index_repo(&repo, true).expect("Failed to reindex");
+    assert_eq!(second.indexed_files, 0, "Expected 0 files on no-change incremental reindex");
+    println!("Python incremental reindex OK");
+}

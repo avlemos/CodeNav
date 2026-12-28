@@ -1,0 +1,180 @@
+# CodeNav
+
+Structural code interface for LLM agents. Query and edit codebases at the symbol level instead of grep + reading whole files.
+
+**Supported languages:** Java, Python. The parser architecture is plugin-based (`SourceParser` trait + extension registry) — adding a language only requires a new tree-sitter grammar and parser implementation.
+
+## Features
+
+- **Symbol-level indexing** — classes, interfaces, records, enums, methods, constructors, fields, params
+- **Polyglot repos** — Java and Python files indexed in one pass, auto-detected by extension
+- **Docstring/Javadoc extraction** — summaries included in search results
+- **Call/import/dependency edges** — transitive closure queries
+- **Incremental reindexing** — fast updates on file changes
+- **MCP server** — stdio transport for LLM agent integration
+- **Syntax verification** — check if proposed edits parse correctly (per-language)
+
+## Quick Start
+
+### Build
+
+```bash
+cargo build --release
+```
+
+### Index a repository
+
+```bash
+codenav index /path/to/java/repo
+```
+
+### Search symbols
+
+```bash
+codenav search "parseConfig" --kind method
+codenav search "User" --package com.example
+```
+
+### Start MCP server
+
+```bash
+codenav serve --repo /path/to/java/repo
+```
+
+## MCP Client Configuration
+
+### Vibe Code
+
+Add to your MCP settings:
+
+```json
+{
+  "mcpServers": {
+    "codenav": {
+      "command": "/path/to/codenav/target/release/codenav",
+      "args": ["serve", "--repo", "/path/to/java/repo"]
+    }
+  }
+}
+```
+
+### Claude Code
+
+```json
+{
+  "mcpServers": {
+    "codenav": {
+      "command": "/path/to/codenav/target/release/codenav",
+      "args": ["serve", "--repo", "/path/to/java/repo"]
+    }
+  }
+}
+```
+
+## Available Tools
+
+| Tool | Description |
+|------|-------------|
+| `codenav_index` | Index a repo path (use CLI: `codenav index <path>`) |
+| `codenav_search` | Search symbols by query, kind, package |
+| `codenav_outline` | Get class/interface interface with bodies elided |
+| `codenav_expand` | Get full source spans for symbol IDs |
+| `codenav_deps` | Transitive call/import closure |
+| `codenav_verify` | Check if proposed edit parses (syntax only) |
+
+## CLI Smoke Test
+
+```bash
+# Index the fixture repo
+codenav index test/fixtures/java-repo
+
+# Search for a symbol
+codenav search parseConfig
+
+# Search with filters
+codenav search User --kind class --package com.example
+```
+
+## Architecture
+
+```
+┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
+│   Java Files    │────▶│   tree-sitter    │────▶│   SQLite DB     │
+│   (.java)       │     │   -java parser   │     │   (symbols,     │
+└─────────────────┘     └──────────────────┘     │    edges,       │
+                                                  │  file_hashes)   │
+                                                  └─────────────────┘
+                                                           │
+                                                           ▼
+                                                  ┌─────────────────┐
+                                                  │  MCP Server     │
+                                                  │  (stdio)        │
+                                                  └─────────────────┘
+```
+
+## Database Schema
+
+See [docs/design.md](docs/design.md) for the full schema design.
+
+### Tables
+
+- **symbols** — All discovered symbols (classes, methods, fields, etc.)
+- **edges** — Relationships between symbols (calls, imports, extends, etc.)
+- **file_hashes** — File mtime + content hash for incremental indexing
+
+## Testing
+
+```bash
+cargo test
+```
+
+Tests cover: nested classes, generics, enums, records, interfaces with default methods, javadoc, multi-module layout.
+
+## Project Structure
+
+```
+├── src/
+│   ├── main.rs          # CLI entry point
+│   ├── lib.rs           # Library root
+│   ├── models.rs        # Data models (Symbol, Edge, etc.)
+│   ├── db.rs            # SQLite database layer
+│   ├── parser/          # Language-agnostic parsing (trait + registry)
+│   │   ├── mod.rs       #   SourceParser trait, ParserRegistry
+│   │   ├── java.rs      #   Java parser (tree-sitter-java)
+│   │   └── python.rs    #   Python parser (tree-sitter-python)
+│   ├── indexer.rs       # Indexing orchestration
+│   └── mcp/
+│       ├── mod.rs
+│       ├── server.rs    # MCP stdio server
+│       └── tools.rs     # MCP tool implementations
+├── test/fixtures/
+│   └── java-repo/       # Synthetic Java fixture repo
+├── tests/
+│   └── integration.rs   # Integration tests
+└── docs/
+    └── design.md        # Design documentation
+```
+
+## v0 Scope
+
+**In scope:**
+- Read tools: index, search, outline, expand, deps, verify
+- Incremental reindexing
+- Javadoc extraction
+- Multi-module support
+
+**Out of scope (v1):**
+- AST-level edit operations
+- Rename with caller fixing
+- Type checking
+- Test mapping
+- Watch mode daemon
+
+## Performance Targets
+
+- Full index of 5k-file repo: < 60 seconds
+- Incremental reindex: < 1 second
+
+## License
+
+MIT
