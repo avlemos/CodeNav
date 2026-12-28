@@ -162,3 +162,45 @@ fn test_incremental_python_reindex() {
     assert_eq!(second.indexed_files, 0, "Expected 0 files on no-change incremental reindex");
     println!("Python incremental reindex OK");
 }
+
+#[test]
+fn test_search_language_specific_kinds() {
+    let repo = fixtures_root()
+        .join("rust-repo")
+        .to_string_lossy()
+        .to_string();
+    let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
+    indexer.index_repo(&repo, false).expect("Failed to index");
+    let tools = McpTools::new(indexer, repo);
+
+    // Rust-specific kinds must be accepted (no whitelist rejection).
+    let res = tools.search("Point".to_string(), Some("struct".to_string()), None, Some(5));
+    let results = res["results"].as_array().expect("Expected results");
+    assert!(
+        results
+            .iter()
+            .any(|r| r["fqn"].as_str() == Some("crate::geometry::Point")),
+        "Expected crate::geometry::Point struct, got {:?}",
+        results
+    );
+
+    let res = tools.search("Shape".to_string(), Some("trait".to_string()), None, Some(5));
+    let results = res["results"].as_array().expect("Expected results");
+    assert!(
+        results
+            .iter()
+            .any(|r| r["fqn"].as_str() == Some("crate::geometry::Shape")),
+        "Expected crate::geometry::Shape trait, got {:?}",
+        results
+    );
+
+    // Unknown kind returns empty results, not an error.
+    let res = tools.search(
+        "Point".to_string(),
+        Some("nonexistent-kind".to_string()),
+        None,
+        Some(5),
+    );
+    assert!(res.get("error").is_none(), "Unknown kind should not error: {}", res);
+    println!("Language-specific kind search OK");
+}

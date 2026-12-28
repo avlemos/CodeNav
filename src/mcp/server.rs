@@ -108,7 +108,7 @@ impl McpServer {
                                     "type": "object",
                                     "properties": {
                                         "query": { "type": "string" },
-                                        "kind": { "type": "string", "enum": ["class", "interface", "enum", "record", "method", "constructor", "field", "param"] },
+                                        "kind": { "type": "string", "description": "Symbol kind filter: class, interface, enum, record, method, constructor, field, param, or language-specific kinds (e.g. struct, trait, union, variant)" },
                                         "package": { "type": "string" },
                                         "limit": { "type": "integer", "default": 20 }
                                     },
