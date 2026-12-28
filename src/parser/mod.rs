@@ -7,6 +7,7 @@
 
 pub mod java;
 pub mod python;
+pub mod rust;
 
 use anyhow::Result;
 use std::collections::HashMap;
@@ -48,6 +49,7 @@ impl ParserRegistry {
         };
         registry.register("java", java::create_parser);
         registry.register("py", python::create_parser);
+        registry.register("rs", rust::create_parser);
         registry
     }
 

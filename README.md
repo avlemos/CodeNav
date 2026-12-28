@@ -6,12 +6,12 @@ Structural code interface for LLM agents. Query and edit codebases at the symbol
 
 *Demo on the fixture repo — JSON output abbreviated for readability.*
 
-**Supported languages:** Java, Python. The parser architecture is plugin-based (`SourceParser` trait + extension registry) — adding a language only requires a new tree-sitter grammar and parser implementation.
+**Supported languages:** Java, Python, Rust. The parser architecture is plugin-based (`SourceParser` trait + extension registry) — adding a language only requires a new tree-sitter grammar and parser implementation.
 
 ## Features
 
 - **Symbol-level indexing** — classes, interfaces, records, enums, methods, constructors, fields, params
-- **Polyglot repos** — Java and Python files indexed in one pass, auto-detected by extension
+- **Polyglot repos** — Java, Python, and Rust files indexed in one pass, auto-detected by extension
 - **Docstring/Javadoc extraction** — summaries included in search results
 - **Call/import/dependency edges** — transitive closure queries
 - **Incremental reindexing** — fast updates on file changes
@@ -145,7 +145,8 @@ Tests cover: nested classes, generics, enums, records, interfaces with default m
 │   ├── parser/          # Language-agnostic parsing (trait + registry)
 │   │   ├── mod.rs       #   SourceParser trait, ParserRegistry
 │   │   ├── java.rs      #   Java parser (tree-sitter-java)
-│   │   └── python.rs    #   Python parser (tree-sitter-python)
+│   │   ├── python.rs    #   Python parser (tree-sitter-python)
+│   │   └── rust.rs      #   Rust parser (tree-sitter-rust)
 │   ├── indexer.rs       # Indexing orchestration
 │   └── mcp/
 │       ├── mod.rs
