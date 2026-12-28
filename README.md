@@ -86,6 +86,14 @@ Add to your MCP settings:
 | `codenav_deps` | Transitive call/import closure |
 | `codenav_verify` | Check if proposed edit parses (syntax only) |
 
+## For LLM agents
+
+For code exploration (Java, Python, or Rust), use the CodeNav MCP tools
+(`codenav_search`, `codenav_outline`, `codenav_expand`, `codenav_deps`)
+instead of grep/sed/cat — they return symbol-level results (FQNs, source
+spans, signatures) rather than raw text matches. Use `codenav_verify` to
+check that a proposed edit parses in the target language.
+
 ## CLI Smoke Test
 
 ```bash
