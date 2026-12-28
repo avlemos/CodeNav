@@ -58,7 +58,28 @@ impl McpTools {
     }
 
     /// codenav_outline — get class/interface outline
+    /// Normalize a user-supplied path for DB lookups: absolute paths under
+    /// the repo root are stripped to repo-relative form (the DB stores
+    /// relative file_path values). Canonicalization handles macOS /tmp
+    /// symlinks (/tmp -> /private/tmp). Other inputs pass through unchanged.
+    fn normalize_path(&self, path: &str) -> String {
+        let p = std::path::Path::new(path);
+        if p.is_absolute() {
+            let repo = std::path::Path::new(&self.repo_root);
+            if let Ok(rel) = p.strip_prefix(repo) {
+                return rel.to_string_lossy().to_string();
+            }
+            if let Ok(repo_canon) = repo.canonicalize() {
+                if let Ok(rel) = p.strip_prefix(repo_canon) {
+                    return rel.to_string_lossy().to_string();
+                }
+            }
+        }
+        path.to_string()
+    }
+
     pub fn outline(&self, path: String) -> serde_json::Value {
+        let path = self.normalize_path(&path);
         // Try to find symbol by FQN or file path
         let symbols = match self.indexer.db().search_symbols(&path, None, None, 1) {
             Ok(s) => s,
@@ -296,7 +317,13 @@ impl McpTools {
         found
             .into_iter()
             .next()
-            .ok_or_else(|| json!({ "error": format!("Symbol not found: {}", id_or_fqn) }))
+            .ok_or_else(|| {
+                if id_or_fqn.contains('/') {
+                    json!({ "error": format!("Symbol not found: {}. Expected a symbol ID or FQN; for files, use codenav_outline (absolute paths under the repo root are accepted).", id_or_fqn) })
+                } else {
+                    json!({ "error": format!("Symbol not found: {}", id_or_fqn) })
+                }
+            })
     }
 
     /// codenav_impact — what breaks if this symbol changes?

@@ -121,7 +121,7 @@ impl McpServer {
                                 "inputSchema": {
                                     "type": "object",
                                     "properties": {
-                                        "path": { "type": "string", "description": "File path or FQN" }
+                                        "path": { "type": "string", "description": "File path (absolute or repo-relative) or FQN" }
                                     },
                                     "required": ["path"]
                                 }

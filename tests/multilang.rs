@@ -204,3 +204,27 @@ fn test_search_language_specific_kinds() {
     assert!(res.get("error").is_none(), "Unknown kind should not error: {}", res);
     println!("Language-specific kind search OK");
 }
+
+#[test]
+fn test_outline_accepts_absolute_and_relative_paths() {
+    let repo = fixtures_root()
+        .join("java-repo")
+        .to_string_lossy()
+        .to_string();
+    let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
+    indexer.index_repo(&repo, false).expect("Failed to index");
+    let tools = McpTools::new(indexer, repo.clone());
+
+    let rel = "src/main/java/com/example/util/StringUtils.java";
+    // Relative path works.
+    let res = tools.outline(rel.to_string());
+    assert!(res.get("error").is_none(), "Relative path failed: {}", res);
+    assert_eq!(res["fqn"].as_str(), Some("com.example.util.StringUtils"));
+
+    // Absolute path under the repo root is normalized and works too.
+    let abs = std::path::Path::new(&repo).join(rel);
+    let res = tools.outline(abs.to_string_lossy().to_string());
+    assert!(res.get("error").is_none(), "Absolute path failed: {}", res);
+    assert_eq!(res["fqn"].as_str(), Some("com.example.util.StringUtils"));
+    println!("Outline absolute/relative path handling OK");
+}
