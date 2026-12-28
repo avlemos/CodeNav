@@ -28,7 +28,8 @@ impl Database {
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
              PRAGMA cache_size=-64000;
-             PRAGMA temp_store=MEMORY;",
+             PRAGMA temp_store=MEMORY;
+             PRAGMA busy_timeout=5000;",
         ).context("Failed to apply pragmas")?;
         Ok(())
     }

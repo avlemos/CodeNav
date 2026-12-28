@@ -5,5 +5,6 @@ pub mod lsp;
 pub mod impact;
 pub mod rename;
 pub mod edit;
+pub mod watch;
 pub mod indexer;
 pub mod mcp;

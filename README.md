@@ -43,6 +43,20 @@ LSP enrichment runs at index time and can take minutes on large repos
 (the workspace load plus one references request per function). v1
 backends: Rust (rust-analyzer) and Java (JDT LS).
 
+### Watch mode (daemon)
+
+Keep the index up to date while you edit — new, modified, and deleted
+files are picked up automatically (incremental reindex per scan):
+
+```bash
+# Standalone daemon (Ctrl-C to stop)
+codenav watch /path/to/repo --db .codenav/index.db --interval-ms 2000
+
+# Or let the MCP server watch automatically (background thread,
+# second SQLite connection — WAL mode allows concurrent access)
+codenav serve --repo /path/to/repo --db .codenav/index.db --watch
+```
+
 ### LSP backend setup (v1)
 
 - **Rust**: `rustup component add rust-analyzer`

@@ -24,12 +24,15 @@ pub struct Indexer {
     db: Database,
     registry: ParserRegistry,
     lsp_enabled: bool,
+    quiet: bool,
 }
 
 pub struct IndexResult {
     pub indexed_files: u32,
     pub new_symbols: u32,
     pub new_edges: u32,
+    /// Files removed from disk since the last index (incremental only).
+    pub deleted_files: u32,
     pub duration_ms: u128,
 }
 
@@ -69,6 +72,7 @@ impl Indexer {
             db,
             registry: ParserRegistry::with_defaults(),
             lsp_enabled: false,
+            quiet: false,
         })
     }
 
@@ -80,6 +84,7 @@ impl Indexer {
             db,
             registry,
             lsp_enabled: false,
+            quiet: false,
         })
     }
 
@@ -90,6 +95,13 @@ impl Indexer {
     /// Enable LSP-based edge enrichment at index time (rust-analyzer for Rust).
     pub fn with_lsp(mut self, enabled: bool) -> Self {
         self.lsp_enabled = enabled;
+        self
+    }
+
+    /// Suppress per-phase progress logs (used by the watch daemon, which
+    /// logs its own concise per-reindex summary instead).
+    pub fn quiet(mut self, enabled: bool) -> Self {
+        self.quiet = enabled;
         self
     }
 
@@ -155,10 +167,14 @@ impl Indexer {
                 .to_string();
 
             let metadata = std::fs::metadata(file_path)?;
+            // Millisecond precision: a watch daemon may index twice within
+            // one second, and same-second edits must still be detected.
+            // (Existing DBs store seconds; the content-hash confirmation
+            // makes the one-time refresh a read-only pass, no reparse.)
             let mtime = metadata
                 .modified()?
                 .duration_since(std::time::UNIX_EPOCH)?
-                .as_secs() as i64;
+                .as_millis() as i64;
 
             let existing = if incremental {
                 self.db.get_file_hash(&rel_path)?
@@ -194,10 +210,12 @@ impl Indexer {
         let mut total_edges = 0u32;
 
         let phase1_ms = start.elapsed().as_millis();
-        eprintln!(
-            "  [phase 1: scan+precheck] {} files ({} pending), {}ms",
-            total, total_pending, phase1_ms
-        );
+        if !self.quiet {
+            eprintln!(
+                "  [phase 1: scan+precheck] {} files ({} pending), {}ms",
+                total, total_pending, phase1_ms
+            );
+        }
 
         // Files to enrich via LSP, captured before the pending map is
         // consumed by phase 2.
@@ -293,7 +311,9 @@ impl Indexer {
                 outcomes.extend(lang_outcomes);
             }
 
-            eprintln!("  [phase 2: parallel parse] {}ms", phase2_start.elapsed().as_millis());
+            if !self.quiet {
+                eprintln!("  [phase 2: parallel parse] {}ms", phase2_start.elapsed().as_millis());
+            }
             let phase3_start = Instant::now();
 
             // ---- Phase 3: sequential batched inserts ----
@@ -326,50 +346,61 @@ impl Indexer {
                     }
                 }
             }
-            eprintln!("  [phase 3: inserts] {}ms", phase3_start.elapsed().as_millis());
+            if !self.quiet {
+                eprintln!("  [phase 3: inserts] {}ms", phase3_start.elapsed().as_millis());
+            }
         }
 
         // ---- Phase 4: LSP edge enrichment (rust-analyzer, JDT LS) ----
         if self.lsp_enabled && !lsp_files.is_empty() {
             let lsp_start = Instant::now();
-            eprintln!(
-                "  [phase 4: LSP enrichment] {} rust files via rust-analyzer...",
-                lsp_files.len()
-            );
+            if !self.quiet {
+                eprintln!(
+                    "  [phase 4: LSP enrichment] {} rust files via rust-analyzer...",
+                    lsp_files.len()
+                );
+            }
             match crate::lsp::enrich::enrich_rust_edges(&self.db, &repo, &lsp_files) {
                 Ok(n) => {
                     total_edges += n;
-                    eprintln!(
-                        "  [phase 4: LSP enrichment] +{} high-confidence edges in {}ms",
-                        n,
-                        lsp_start.elapsed().as_millis()
-                    );
+                    if !self.quiet {
+                        eprintln!(
+                            "  [phase 4: LSP enrichment] +{} high-confidence edges in {}ms",
+                            n,
+                            lsp_start.elapsed().as_millis()
+                        );
+                    }
                 }
                 Err(e) => eprintln!("  [phase 4: Rust LSP enrichment failed: {:#}", e),
             }
         }
         if self.lsp_enabled && !lsp_java_files.is_empty() {
             let lsp_start = Instant::now();
-            eprintln!(
-                "  [phase 4: LSP enrichment] {} java files via JDT LS...",
-                lsp_java_files.len()
-            );
+            if !self.quiet {
+                eprintln!(
+                    "  [phase 4: LSP enrichment] {} java files via JDT LS...",
+                    lsp_java_files.len()
+                );
+            }
             match crate::lsp::enrich::enrich_java_edges(&self.db, &repo, &lsp_java_files) {
                 Ok(n) => {
                     total_edges += n;
-                    eprintln!(
-                        "  [phase 4: LSP enrichment] +{} high-confidence edges in {}ms",
-                        n,
-                        lsp_start.elapsed().as_millis()
-                    );
+                    if !self.quiet {
+                        eprintln!(
+                            "  [phase 4: LSP enrichment] +{} high-confidence edges in {}ms",
+                            n,
+                            lsp_start.elapsed().as_millis()
+                        );
+                    }
                 }
                 Err(e) => eprintln!("  [phase 4: Java LSP enrichment failed: {:#}", e),
             }
         }
 
         // Remove deleted files
+        let mut deleted_files = 0u32;
         if incremental {
-            self.cleanup_deleted_files(&repo, &current_files)?;
+            deleted_files = self.cleanup_deleted_files(&repo, &current_files)?;
         }
 
         let duration_ms = start.elapsed().as_millis();
@@ -378,11 +409,12 @@ impl Indexer {
             indexed_files,
             new_symbols: total_symbols,
             new_edges: total_edges,
+            deleted_files,
             duration_ms,
         })
     }
 
-    fn cleanup_deleted_files(&self, repo: &Path, current_files: &[PathBuf]) -> Result<()> {
+    fn cleanup_deleted_files(&self, repo: &Path, current_files: &[PathBuf]) -> Result<u32> {
         let db_files = self.db.get_all_file_paths()?;
 
         let current_rel_paths: Vec<String> = current_files
@@ -391,14 +423,16 @@ impl Indexer {
             .map(|p| p.to_string_lossy().to_string())
             .collect();
 
+        let mut deleted = 0u32;
         for db_file in db_files {
             if !current_rel_paths.contains(&db_file) {
                 self.db.delete_symbols_by_file(&db_file)?;
                 self.db.delete_file_hash(&db_file)?;
+                deleted += 1;
             }
         }
 
-        Ok(())
+        Ok(deleted)
     }
 
     pub fn db(&self) -> &Database {

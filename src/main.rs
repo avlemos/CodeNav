@@ -54,6 +54,27 @@ enum Commands {
         /// Repository root path
         #[arg(short, long)]
         repo: Option<String>,
+        /// Keep the index up to date while serving (background watcher
+        /// on a second SQLite connection)
+        #[arg(long)]
+        watch: bool,
+        /// Watch rescan interval in milliseconds
+        #[arg(long, default_value = "2000")]
+        watch_interval_ms: u64,
+    },
+    /// Watch a repository and keep the index up to date (daemon)
+    Watch {
+        /// Path to the repository
+        repo_path: String,
+        /// Database path (default: .codenav/index.db)
+        #[arg(short, long, default_value = ".codenav/index.db")]
+        db: String,
+        /// Rescan interval in milliseconds
+        #[arg(long, default_value = "2000")]
+        interval_ms: u64,
+        /// Enrich edges via LSP for changed files
+        #[arg(long)]
+        lsp: bool,
     },
 }
 
@@ -91,19 +112,60 @@ async fn main() -> Result<()> {
             let result = tools.search(query, kind, package, Some(limit));
             println!("{}", serde_json::to_string_pretty(&result)?);
         }
-        Commands::Serve { db, repo } => {
+        Commands::Serve { db, repo, watch, watch_interval_ms } => {
             // Ensure db directory exists
             if let Some(parent) = std::path::Path::new(&db).parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            
-            let indexer = Indexer::new(&db).context("Failed to create indexer")?;
+
             let repo_root = repo.unwrap_or_else(|| ".".to_string());
+
+            // Background watcher on a second connection (SQLite WAL +
+            // busy_timeout allow concurrent access with the MCP connection).
+            let mut watch_handle = if watch {
+                let watch_indexer = Indexer::new(&db)
+                    .context("Failed to create watch indexer")?
+                    .quiet(true);
+                Some(codenav::watch::spawn_watch(
+                    watch_indexer,
+                    repo_root.clone(),
+                    std::time::Duration::from_millis(watch_interval_ms),
+                ))
+            } else {
+                None
+            };
+
+            let indexer = Indexer::new(&db).context("Failed to create indexer")?;
             let tools = McpTools::new(indexer, repo_root);
             let mut server = McpServer::new(tools);
             
             eprintln!("CodeNav MCP server starting on stdio...");
             server.run_stdio().await?;
+            if let Some(mut handle) = watch_handle.take() {
+                handle.stop();
+            }
+        }
+        Commands::Watch { repo_path, db, interval_ms, lsp } => {
+            // Ensure db directory exists
+            if let Some(parent) = std::path::Path::new(&db).parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+
+            let indexer = Indexer::new(&db)
+                .context("Failed to create indexer")?
+                .with_lsp(lsp)
+                .quiet(true);
+            let mut handle = codenav::watch::spawn_watch(
+                indexer,
+                repo_path.clone(),
+                std::time::Duration::from_millis(interval_ms),
+            );
+            eprintln!(
+                "Watching {} (interval {}ms). Ctrl-C to stop.",
+                repo_path, interval_ms
+            );
+            tokio::signal::ctrl_c().await?;
+            handle.stop();
         }
     }
     
