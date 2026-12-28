@@ -72,6 +72,7 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(target_id);
             CREATE INDEX IF NOT EXISTS idx_edges_type ON edges(edge_type);
             CREATE INDEX IF NOT EXISTS idx_edges_file ON edges(file_path);
+            CREATE INDEX IF NOT EXISTS idx_edges_target_fqn ON edges(target_fqn);
 
             CREATE TABLE IF NOT EXISTS file_hashes (
                 file_path TEXT PRIMARY KEY,
@@ -190,6 +191,42 @@ impl Database {
         )?;
         
         Ok(())
+    }
+
+    /// Insert a batch of edges in a single transaction (used by LSP
+    /// enrichment, which adds high-confidence edges after initial indexing).
+    pub fn insert_edges_batch(&self, edges: &[Edge]) -> Result<()> {
+        if edges.is_empty() {
+            return Ok(());
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE TRANSACTION")?;
+        let result = (|| -> Result<()> {
+            let mut stmt = self.conn.prepare(
+                "INSERT INTO edges (source_id, target_id, target_fqn, edge_type, confidence, file_path, line_number) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for edge in edges {
+                stmt.execute(params![
+                    edge.source_id,
+                    edge.target_id,
+                    edge.target_fqn,
+                    edge.edge_type.as_str(),
+                    edge.confidence.as_str(),
+                    edge.file_path,
+                    edge.line_number,
+                ])?;
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.conn.execute_batch("COMMIT")?;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
     }
 
     pub fn insert_file_hash(&self, file_hash: &FileHash) -> Result<()> {
@@ -383,6 +420,56 @@ impl Database {
                 target_fqn: row.get(2)?,
                 edge_type: EdgeType::from_str(&row.get::<_, String>(3)?).unwrap_or(EdgeType::Call),
                 confidence: Confidence::from_str(&row.get::<_, String>(4)?).unwrap_or(Confidence::Medium),
+                file_path: row.get(5)?,
+                line_number: row.get(6)?,
+            });
+        }
+        Ok(edges)
+    }
+
+    /// Call/new edges targeting a symbol, matched by resolved target ID or
+    /// FQN. LSP-enriched edges carry target_id; tree-sitter edges usually
+    /// have unresolved target_fqn values that won't match a full FQN.
+    pub fn get_call_edges_to(&self, id: &str, fqn: &str) -> Result<Vec<Edge>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT source_id, target_id, target_fqn, edge_type, confidence, file_path, line_number \
+             FROM edges WHERE edge_type IN ('call', 'new') AND (target_id = ?1 OR target_fqn = ?2)",
+        )?;
+        let mut rows = stmt.query(params![id, fqn])?;
+        let mut edges = Vec::new();
+        while let Some(row) = rows.next()? {
+            edges.push(Edge {
+                source_id: row.get(0)?,
+                target_id: row.get(1)?,
+                target_fqn: row.get(2)?,
+                edge_type: EdgeType::from_str(&row.get::<_, String>(3)?).unwrap_or(EdgeType::Call),
+                confidence: Confidence::from_str(&row.get::<_, String>(4)?)
+                    .unwrap_or(Confidence::Medium),
+                file_path: row.get(5)?,
+                line_number: row.get(6)?,
+            });
+        }
+        Ok(edges)
+    }
+
+    /// Inheritance edges (extends/implements) targeting a type, matched by
+    /// full FQN or simple name (tree-sitter records simple names only).
+    pub fn get_inheritance_edges_to(&self, fqn: &str, simple_name: &str) -> Result<Vec<Edge>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT source_id, target_id, target_fqn, edge_type, confidence, file_path, line_number \
+             FROM edges WHERE edge_type IN ('extends', 'implements') AND (target_fqn = ?1 OR target_fqn = ?2)",
+        )?;
+        let mut rows = stmt.query(params![fqn, simple_name])?;
+        let mut edges = Vec::new();
+        while let Some(row) = rows.next()? {
+            edges.push(Edge {
+                source_id: row.get(0)?,
+                target_id: row.get(1)?,
+                target_fqn: row.get(2)?,
+                edge_type: EdgeType::from_str(&row.get::<_, String>(3)?)
+                    .unwrap_or(EdgeType::Extends),
+                confidence: Confidence::from_str(&row.get::<_, String>(4)?)
+                    .unwrap_or(Confidence::Medium),
                 file_path: row.get(5)?,
                 line_number: row.get(6)?,
             });

@@ -151,6 +151,18 @@ impl McpServer {
                                 }
                             },
                             {
+                                "name": "codenav_impact",
+                                "description": "Impact analysis: what breaks if this symbol changes (callers, inheritance, tests)",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": { "type": "string", "description": "Symbol ID or FQN" },
+                                        "max_depth": { "type": "integer", "default": 5 }
+                                    },
+                                    "required": ["id"]
+                                }
+                            },
+                            {
                                 "name": "codenav_verify",
                                 "description": "Verify proposed edit parses",
                                 "inputSchema": {
@@ -199,6 +211,11 @@ impl McpServer {
                         let direction = arguments.get("direction").and_then(|v| v.as_str()).unwrap_or("callers").to_string();
                         let max_depth = arguments.get("max_depth").and_then(|v| v.as_u64()).map(|v| v as u32);
                         self.tools.deps(id, direction, max_depth)
+                    }
+                    "codenav_impact" => {
+                        let id = arguments.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let max_depth = arguments.get("max_depth").and_then(|v| v.as_u64()).map(|v| v as u32);
+                        self.tools.impact(id, max_depth)
                     }
                     "codenav_verify" => {
                         let ids: Vec<String> = arguments

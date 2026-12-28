@@ -1,1 +1,10 @@
 /target
+.codenav/
+
+# Eclipse/JDT metadata (created by JDT LS imports in fixtures)
+**/.classpath
+**/.project
+**/.settings/
+**/.metadata/
+
+.DS_Store

@@ -282,6 +282,35 @@ impl McpTools {
         }
     }
 
+    /// Resolve a symbol by ID or FQN for tools that need a Symbol.
+    fn resolve_symbol(&self, id_or_fqn: &str) -> Result<crate::models::Symbol, serde_json::Value> {
+        if let Ok(Some(s)) = self.indexer.db().get_symbol_by_id(id_or_fqn) {
+            return Ok(s);
+        }
+        let fqn = id_or_fqn.split('#').next().unwrap_or(id_or_fqn);
+        let found = self
+            .indexer
+            .db()
+            .search_symbols(fqn, None, None, 1)
+            .unwrap_or_default();
+        found
+            .into_iter()
+            .next()
+            .ok_or_else(|| json!({ "error": format!("Symbol not found: {}", id_or_fqn) }))
+    }
+
+    /// codenav_impact — what breaks if this symbol changes?
+    pub fn impact(&self, id: String, max_depth: Option<u32>) -> serde_json::Value {
+        let symbol = match self.resolve_symbol(&id) {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        match crate::impact::compute_impact(self.indexer.db(), &symbol, max_depth) {
+            Ok(result) => json!(result),
+            Err(e) => json!({ "error": e.to_string() }),
+        }
+    }
+
     /// codenav_verify — check if proposed edit parses.
     /// The language is determined from the first symbol id's file extension,
     /// so the same tool works for every registered language.

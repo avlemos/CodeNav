@@ -23,6 +23,7 @@ const SKIP_DIRS: &[&str] = &[
 pub struct Indexer {
     db: Database,
     registry: ParserRegistry,
+    lsp_enabled: bool,
 }
 
 pub struct IndexResult {
@@ -67,6 +68,7 @@ impl Indexer {
         Ok(Indexer {
             db,
             registry: ParserRegistry::with_defaults(),
+            lsp_enabled: false,
         })
     }
 
@@ -74,11 +76,21 @@ impl Indexer {
     /// registering additional languages).
     pub fn with_registry(db_path: &str, registry: ParserRegistry) -> Result<Self> {
         let db = Database::new(db_path)?;
-        Ok(Indexer { db, registry })
+        Ok(Indexer {
+            db,
+            registry,
+            lsp_enabled: false,
+        })
     }
 
     pub fn registry(&self) -> &ParserRegistry {
         &self.registry
+    }
+
+    /// Enable LSP-based edge enrichment at index time (rust-analyzer for Rust).
+    pub fn with_lsp(mut self, enabled: bool) -> Self {
+        self.lsp_enabled = enabled;
+        self
     }
 
     pub fn index_repo(&mut self, repo_path: &str, incremental: bool) -> Result<IndexResult> {
@@ -101,18 +113,18 @@ impl Indexer {
         progress: Option<&(dyn Fn(u32, u32, &str) + Sync)>,
     ) -> Result<IndexResult> {
         let start = Instant::now();
-        let repo = Path::new(repo_path);
-
-        if !repo.exists() {
-            anyhow::bail!("Repo path does not exist: {}", repo_path);
-        }
+        // Canonicalize so LSP rootUri/file URIs are absolute even when the
+        // CLI is given a relative repo path.
+        let repo = Path::new(repo_path)
+            .canonicalize()
+            .context(format!("Repo path does not exist: {}", repo_path))?;
 
         // ---- Phase 1: collect files with registered extensions, skip
         // non-source directories, fast mtime pre-check ----
         let mut current_files: Vec<PathBuf> = Vec::new();
         let mut pending: HashMap<String, Vec<PendingFile>> = HashMap::new();
 
-        for entry in WalkDir::new(repo)
+        for entry in WalkDir::new(&repo)
             .into_iter()
             .filter_entry(|e| {
                 if e.file_type().is_dir() {
@@ -137,7 +149,7 @@ impl Indexer {
             current_files.push(file_path.to_path_buf());
 
             let rel_path = file_path
-                .strip_prefix(repo)
+                .strip_prefix(&repo)
                 .context("Failed to get relative path")?
                 .to_string_lossy()
                 .to_string();
@@ -186,6 +198,35 @@ impl Indexer {
             "  [phase 1: scan+precheck] {} files ({} pending), {}ms",
             total, total_pending, phase1_ms
         );
+
+        // Files to enrich via LSP, captured before the pending map is
+        // consumed by phase 2.
+        let lsp_files: Vec<(PathBuf, String)> = if self.lsp_enabled {
+            pending
+                .get("rs")
+                .map(|files| {
+                    files
+                        .iter()
+                        .map(|p| (p.file_path.clone(), p.rel_path.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let lsp_java_files: Vec<(PathBuf, String)> = if self.lsp_enabled {
+            pending
+                .get("java")
+                .map(|files| {
+                    files
+                        .iter()
+                        .map(|p| (p.file_path.clone(), p.rel_path.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
 
         if total_pending > 0 {
             // ---- Phase 2: parallel read + hash + parse, per language ----
@@ -288,9 +329,47 @@ impl Indexer {
             eprintln!("  [phase 3: inserts] {}ms", phase3_start.elapsed().as_millis());
         }
 
+        // ---- Phase 4: LSP edge enrichment (rust-analyzer, JDT LS) ----
+        if self.lsp_enabled && !lsp_files.is_empty() {
+            let lsp_start = Instant::now();
+            eprintln!(
+                "  [phase 4: LSP enrichment] {} rust files via rust-analyzer...",
+                lsp_files.len()
+            );
+            match crate::lsp::enrich::enrich_rust_edges(&self.db, &repo, &lsp_files) {
+                Ok(n) => {
+                    total_edges += n;
+                    eprintln!(
+                        "  [phase 4: LSP enrichment] +{} high-confidence edges in {}ms",
+                        n,
+                        lsp_start.elapsed().as_millis()
+                    );
+                }
+                Err(e) => eprintln!("  [phase 4: Rust LSP enrichment failed: {:#}", e),
+            }
+        }
+        if self.lsp_enabled && !lsp_java_files.is_empty() {
+            let lsp_start = Instant::now();
+            eprintln!(
+                "  [phase 4: LSP enrichment] {} java files via JDT LS...",
+                lsp_java_files.len()
+            );
+            match crate::lsp::enrich::enrich_java_edges(&self.db, &repo, &lsp_java_files) {
+                Ok(n) => {
+                    total_edges += n;
+                    eprintln!(
+                        "  [phase 4: LSP enrichment] +{} high-confidence edges in {}ms",
+                        n,
+                        lsp_start.elapsed().as_millis()
+                    );
+                }
+                Err(e) => eprintln!("  [phase 4: Java LSP enrichment failed: {:#}", e),
+            }
+        }
+
         // Remove deleted files
         if incremental {
-            self.cleanup_deleted_files(repo, &current_files)?;
+            self.cleanup_deleted_files(&repo, &current_files)?;
         }
 
         let duration_ms = start.elapsed().as_millis();

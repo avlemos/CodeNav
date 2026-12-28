@@ -32,6 +32,34 @@ cargo build --release
 codenav index /path/to/java/repo
 ```
 
+### Index with LSP enrichment (v1)
+
+```bash
+# Rust: accurate, high-confidence call edges via rust-analyzer
+codenav index /path/to/repo --lsp --full
+```
+
+LSP enrichment runs at index time and can take minutes on large repos
+(the workspace load plus one references request per function). v1
+backends: Rust (rust-analyzer) and Java (JDT LS).
+
+### LSP backend setup (v1)
+
+- **Rust**: `rustup component add rust-analyzer`
+- **Java**: JDT LS 1.60+ requires **Java 21+**. Install JDT LS and a JDK:
+  ```bash
+  # Java 21 (Homebrew Formula, no sudo)
+  brew install openjdk@21
+  # JDT LS server
+  mkdir -p ~/.local/share/codenav/jdtls
+  curl -sL -o /tmp/jdtls.tar.gz \
+    https://download.eclipse.org/jdtls/milestones/1.60.0/jdt-language-server-1.60.0-202606262232.tar.gz
+  tar xzf /tmp/jdtls.tar.gz -C ~/.local/share/codenav/jdtls
+  ```
+  Overrides: `CODENAV_JAVA` (java executable), `CODENAV_JDTLS_HOME`
+  (JDT LS install dir). Java projects need a `pom.xml` or `build.gradle`
+  for JDT LS to import them.
+
 ### Search symbols
 
 ```bash
@@ -84,15 +112,19 @@ Add to your MCP settings:
 | `codenav_outline` | Get class/interface interface with bodies elided |
 | `codenav_expand` | Get full source spans for symbol IDs |
 | `codenav_deps` | Transitive call/import closure |
+| `codenav_impact` | What breaks if a symbol changes (callers, inheritance, tests) |
 | `codenav_verify` | Check if proposed edit parses (syntax only) |
 
 ## For LLM agents
 
 For code exploration (Java, Python, or Rust), use the CodeNav MCP tools
-(`codenav_search`, `codenav_outline`, `codenav_expand`, `codenav_deps`)
-instead of grep/sed/cat — they return symbol-level results (FQNs, source
-spans, signatures) rather than raw text matches. Use `codenav_verify` to
-check that a proposed edit parses in the target language.
+(`codenav_search`, `codenav_outline`, `codenav_expand`, `codenav_deps`,
+`codenav_impact`) instead of grep/sed/cat — they return symbol-level
+results (FQNs, source spans, signatures) rather than raw text matches.
+Use `codenav_impact` to see what breaks if you change a symbol (most
+meaningful on indexes built with `--lsp`, since reverse lookups need
+resolved edges). Use `codenav_verify` to check that a proposed edit
+parses in the target language.
 
 ## CLI Smoke Test
 

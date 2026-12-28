@@ -14,7 +14,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Index a Java repository
+    /// Index a repository
     Index {
         /// Path to the repository
         repo_path: String,
@@ -24,6 +24,10 @@ enum Commands {
         /// Force full reindex (not incremental)
         #[arg(short, long)]
         full: bool,
+        /// Enrich edges via LSP (rust-analyzer) for changed Rust files.
+        /// Use --full for a complete LSP reindex.
+        #[arg(long)]
+        lsp: bool,
     },
     /// Search symbols
     Search {
@@ -58,13 +62,15 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     
     match cli.command {
-        Commands::Index { repo_path, db, full } => {
+        Commands::Index { repo_path, db, full, lsp } => {
             // Ensure db directory exists
             if let Some(parent) = std::path::Path::new(&db).parent() {
                 std::fs::create_dir_all(parent)?;
             }
             
-            let mut indexer = Indexer::new(&db).context("Failed to create indexer")?;
+            let mut indexer = Indexer::new(&db)
+                .context("Failed to create indexer")?
+                .with_lsp(lsp);
             let incremental = !full;
             
             eprintln!("Indexing {} (incremental: {})...", repo_path, incremental);
