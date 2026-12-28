@@ -242,6 +242,26 @@ impl LspClient {
         Ok(locations)
     }
 
+    /// References including the declaration. Used as a server-readiness
+    /// probe: while the workspace is loading, servers return null; a loaded
+    /// server always returns at least the declaration location.
+    pub fn references_with_declaration(&mut self, uri: &str, line: u32, character: u32) -> Result<Vec<Location>> {
+        let result = self.request(
+            "textDocument/references",
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character },
+                "context": { "includeDeclaration": true },
+            }),
+        )?;
+        if result.is_null() {
+            return Ok(Vec::new());
+        }
+        let locations: Vec<Location> =
+            serde_json::from_value(result).context("Invalid references result")?;
+        Ok(locations)
+    }
+
     /// Definition of the symbol at the given 0-based position.
     pub fn definition(&mut self, uri: &str, line: u32, character: u32) -> Result<Vec<Location>> {
         let result = self.request(

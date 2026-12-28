@@ -329,6 +329,57 @@ impl McpTools {
         }
     }
 
+    /// codenav_edit — AST-level edit ops with whole-file parse check (v2).
+    /// Ops: replace_body, insert_method, delete_method, rename (LSP caller
+    /// fixing). Dry run by default; apply=true writes only when valid.
+    /// delete_method reports affected callers; call sites are never
+    /// auto-modified. The index is incrementally reindexed after a write.
+    pub fn edit(&mut self, id: String, op: String, new_body: Option<String>, source: Option<String>, new_name: Option<String>, apply: bool) -> serde_json::Value {
+        let symbol = match self.resolve_symbol(&id) {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let repo_root = std::path::Path::new(&self.repo_root).to_path_buf();
+        let result: Result<serde_json::Value, String> = if op == "rename" {
+            let Some(new_name) = new_name else {
+                return json!({ "error": "rename op requires new_name" });
+            };
+            crate::rename::rename_symbol(&repo_root, &symbol, &new_name, apply)
+                .map(|r| serde_json::to_value(r).unwrap_or_else(|_| json!({})))
+                .map_err(|e| e.to_string())
+        } else {
+            crate::edit::edit_symbol(
+                &repo_root,
+                self.indexer.registry(),
+                self.indexer.db(),
+                &symbol,
+                &op,
+                new_body.as_deref(),
+                source.as_deref(),
+                apply,
+            )
+            .map(|r| serde_json::to_value(r).unwrap_or_else(|_| json!({})))
+            .map_err(|e| e.to_string())
+        };
+        match result {
+            Ok(mut value) => {
+                value["op"] = json!(op);
+                // Keep the index fresh after a successful write.
+                let wrote = if op == "rename" {
+                    apply && value.get("dry_run").and_then(|v| v.as_bool()) == Some(false)
+                } else {
+                    value.get("applied").and_then(|v| v.as_bool()) == Some(true)
+                };
+                if wrote {
+                    let repo = self.repo_root.clone();
+                    value["index_updated"] = json!(self.indexer.index_repo(&repo, true).is_ok());
+                }
+                value
+            }
+            Err(e) => json!({ "error": e }),
+        }
+    }
+
     /// codenav_verify — check if proposed edit parses.
     /// The language is determined from the first symbol id's file extension,
     /// so the same tool works for every registered language.

@@ -156,6 +156,40 @@ fn enrich_with_client(
     let mut seen: HashSet<(String, String, String, u32)> = HashSet::new();
     let mut symbol_cache: HashMap<String, Vec<Symbol>> = HashMap::new();
     let mut processed = 0u32;
+    let mut opened: HashSet<String> = HashSet::new();
+
+    // Readiness gate: servers load the workspace asynchronously and return
+    // null for references while loading — which silently yields zero edges.
+    // Poll the first planned symbol with includeDeclaration=true: a loaded
+    // server always returns at least the declaration location.
+    'probe: for (abs_path, rel_path) in files {
+        let Ok(content) = std::fs::read_to_string(abs_path) else {
+            continue;
+        };
+        let uri = path_to_uri(abs_path);
+        let symbols = db.get_symbols_by_file(rel_path)?;
+        for symbol in &symbols {
+            let Some((_, line, character)) = plan(symbol, &content) else {
+                continue;
+            };
+            client.did_open(&uri, language_id, &content)?;
+            opened.insert(uri.clone());
+            for _ in 0..15 {
+                match client.references_with_declaration(&uri, line, character) {
+                    Ok(locs) if !locs.is_empty() => break 'probe,
+                    Ok(_) => {}
+                    Err(_) => {
+                        // "content modified" while loading: re-open with a
+                        // bumped version, like references_with_retry does.
+                        let _ = client.did_open(&uri, language_id, &content);
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            eprintln!("  [LSP] warning: server did not become ready; enrichment may be incomplete");
+            break 'probe;
+        }
+    }
 
     for (abs_path, rel_path) in files {
         let content = match std::fs::read_to_string(abs_path) {
@@ -164,7 +198,9 @@ fn enrich_with_client(
         };
         let uri = path_to_uri(abs_path);
         let symbols = db.get_symbols_by_file(rel_path)?;
-        client.did_open(&uri, language_id, &content)?;
+        if !opened.contains(&uri) {
+            client.did_open(&uri, language_id, &content)?;
+        }
 
         for symbol in &symbols {
             let Some((edge_type, line, character)) = plan(symbol, &content) else {
@@ -236,8 +272,8 @@ pub fn enrich_rust_edges(
         return Ok(0);
     }
     let mut ra = RustAnalyzer::start(repo_root)?;
-    // rust-analyzer loads the workspace asynchronously after initialize.
-    std::thread::sleep(Duration::from_secs(6));
+    // Workspace-load waiting is handled by the readiness poll in
+    // enrich_with_client (no fixed sleep — cold starts vary).
     let result = enrich_with_client(db, repo_root, files, &mut ra.client, "rust", rust_plan);
     let _ = ra.shutdown();
     result
@@ -255,8 +291,8 @@ pub fn enrich_java_edges(
         return Ok(0);
     }
     let mut jdtls = JdtLs::start(repo_root)?;
-    // JDT LS imports Maven/Gradle projects asynchronously after initialize.
-    std::thread::sleep(Duration::from_secs(15));
+    // Workspace-load waiting is handled by the readiness poll in
+    // enrich_with_client (no fixed sleep — cold starts vary).
     let result = enrich_with_client(db, repo_root, files, &mut jdtls.client, "java", java_plan);
     let _ = jdtls.shutdown();
     result

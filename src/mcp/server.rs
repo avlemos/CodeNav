@@ -13,7 +13,7 @@ impl McpServer {
     }
 
     /// Run the MCP server on stdio
-    pub async fn run_stdio(&self) -> Result<()> {
+    pub async fn run_stdio(&mut self) -> Result<()> {
         let stdin = tokio::io::stdin();
         let stdout = tokio::io::stdout();
         
@@ -62,7 +62,7 @@ impl McpServer {
         Ok(())
     }
 
-    async fn handle_request(&self, request: Value) -> Value {
+    async fn handle_request(&mut self, request: Value) -> Value {
         let method = request.get("method").and_then(|m| m.as_str()).unwrap_or("");
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let params = request.get("params").cloned().unwrap_or(json!({}));
@@ -176,6 +176,22 @@ impl McpServer {
                                 }
                             },
                             {
+                                "name": "codenav_edit",
+                                "description": "AST-level edit ops with whole-file parse check: replace_body, insert_method, delete_method, rename (LSP caller fixing). Dry run by default; delete reports callers",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": { "type": "string", "description": "Symbol ID or FQN (for insert_method: the parent type)" },
+                                        "op": { "type": "string", "enum": ["replace_body", "insert_method", "delete_method", "rename"] },
+                                        "new_body": { "type": "string", "description": "replace_body: full new body, braces included" },
+                                        "source": { "type": "string", "description": "insert_method: full member source (indentation included)" },
+                                        "new_name": { "type": "string", "description": "rename: new symbol name" },
+                                        "apply": { "type": "boolean", "default": false, "description": "Write to disk when the result parses; default false is a dry run" }
+                                    },
+                                    "required": ["id", "op"]
+                                }
+                            },
+                            {
                                 "name": "codenav_verify",
                                 "description": "Verify proposed edit parses",
                                 "inputSchema": {
@@ -235,6 +251,15 @@ impl McpServer {
                         let new_name = arguments.get("new_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
                         let apply = arguments.get("apply").and_then(|v| v.as_bool()).unwrap_or(false);
                         self.tools.rename(id, new_name, apply)
+                    }
+                    "codenav_edit" => {
+                        let id = arguments.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let op = arguments.get("op").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let new_body = arguments.get("new_body").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        let source = arguments.get("source").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        let new_name = arguments.get("new_name").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        let apply = arguments.get("apply").and_then(|v| v.as_bool()).unwrap_or(false);
+                        self.tools.edit(id, op, new_body, source, new_name, apply)
                     }
                     "codenav_verify" => {
                         let ids: Vec<String> = arguments

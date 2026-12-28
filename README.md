@@ -114,6 +114,7 @@ Add to your MCP settings:
 | `codenav_deps` | Transitive call/import closure |
 | `codenav_impact` | What breaks if a symbol changes (callers, inheritance, tests) |
 | `codenav_rename` | Rename a symbol and update all references via LSP (dry run by default) |
+| `codenav_edit` | AST edit ops (replace_body, insert_method, delete_method, rename) with parse check |
 | `codenav_verify` | Check if proposed edit parses (syntax only) |
 
 ## For LLM agents
@@ -128,7 +129,13 @@ resolved edges). Use `codenav_verify` to check that a proposed edit
 parses in the target language. Use `codenav_rename` to rename a symbol
 with caller fixing: it returns the LSP WorkspaceEdit as a dry run
 (`apply: false`, the default) or writes the changes to disk
-(`apply: true`). Rename needs the LSP backends above (Rust and Java).
+(`apply: true`). Rename needs the LSP backends above (Rust and Java). Use
+`codenav_edit` for AST-level edits: `replace_body` (new body, braces
+included), `insert_method` (into a type), `delete_method` (reports affected
+callers; call sites are never auto-modified), or `rename`. Every op is a
+dry run unless `apply: true`, and the file is only written when the result
+passes a whole-file parse check. After a write the index is incrementally
+reindexed.
 
 ## CLI Smoke Test
 

@@ -100,7 +100,7 @@ async fn main() -> Result<()> {
             let indexer = Indexer::new(&db).context("Failed to create indexer")?;
             let repo_root = repo.unwrap_or_else(|| ".".to_string());
             let tools = McpTools::new(indexer, repo_root);
-            let server = McpServer::new(tools);
+            let mut server = McpServer::new(tools);
             
             eprintln!("CodeNav MCP server starting on stdio...");
             server.run_stdio().await?;

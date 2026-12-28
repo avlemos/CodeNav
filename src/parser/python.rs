@@ -471,6 +471,17 @@ impl SourceParser for PythonParser {
 
         Ok(errors)
     }
+
+    fn verify_file(&self, source: &str) -> Result<Vec<VerificationError>> {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_python::LANGUAGE.into())
+            .context("Failed to set Python language")?;
+        let tree = parser.parse(source, None).context("Failed to parse")?;
+        let mut errors = Vec::new();
+        collect_errors(tree.root_node(), &mut errors);
+        Ok(errors)
+    }
 }
 
 /// Derive the dotted package name from the repo-relative file path.

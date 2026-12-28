@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use tree_sitter::{Parser, Node};
 use crate::models::{Symbol, Edge, SymbolKind, EdgeType, Confidence, VerificationError};
-use super::{SourceParser, hash_content, collect_errors};
+use super::{SourceParser, EditSpans, TextSpan, doc_comment_adjacent, hash_content, collect_errors};
 
 pub struct RustParser {
     parser: Parser,
@@ -480,6 +480,103 @@ impl SourceParser for RustParser {
         collect_errors(tree.root_node(), &mut errors);
 
         Ok(errors)
+    }
+
+    fn verify_file(&self, source: &str) -> Result<Vec<VerificationError>> {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .context("Failed to set Rust language")?;
+        let tree = parser.parse(source, None).context("Failed to parse")?;
+        let mut errors = Vec::new();
+        collect_errors(tree.root_node(), &mut errors);
+        Ok(errors)
+    }
+
+    fn edit_spans(&self, source: &str, symbol: &Symbol) -> Result<Option<EditSpans>> {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .context("Failed to set Rust language")?;
+        let tree = parser.parse(source, None).context("Failed to parse")?;
+
+        let target_row = (symbol.start_line - 1) as usize;
+        let target_end_row = (symbol.end_line - 1) as usize;
+        let simple_name = symbol.fqn.rsplit(['.', ':']).next().unwrap_or(&symbol.fqn);
+
+        const DECL_KINDS: &[&str] = &[
+            "function_item",
+            "struct_item",
+            "union_item",
+            "enum_item",
+            "trait_item",
+        ];
+        const TYPE_KINDS: &[&str] =
+            &["struct_item", "union_item", "enum_item", "trait_item"];
+
+        // Find the declaration node matching the symbol's span and name.
+        let mut found = None;
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                stack.push(child);
+            }
+            if !DECL_KINDS.contains(&node.kind())
+                || node.start_position().row != target_row
+                || node.end_position().row != target_end_row
+            {
+                continue;
+            }
+            if let Some(name_node) = node.child_by_field_name("name") {
+                if name_node.utf8_text(source.as_bytes())? == simple_name {
+                    found = Some(node);
+                    break;
+                }
+            }
+        }
+        let Some(node) = found else {
+            return Ok(None);
+        };
+
+        // Include immediately adjacent `///` doc comment lines in `full`.
+        let mut full_start = node.start_byte();
+        let mut current = node;
+        while let Some(prev) = current.prev_named_sibling() {
+            if prev.kind() != "line_comment" || !doc_comment_adjacent(prev, current, source) {
+                break;
+            }
+            let Ok(text) = prev.utf8_text(source.as_bytes()) else {
+                break;
+            };
+            if !text.trim_start().starts_with("///") {
+                break;
+            }
+            full_start = prev.start_byte();
+            current = prev;
+        }
+
+        let body = node.child_by_field_name("body").map(|b| TextSpan {
+            start: b.start_byte(),
+            end: b.end_byte(),
+        });
+
+        let mut type_insert = None;
+        if TYPE_KINDS.contains(&node.kind()) && node.end_byte() > 0 {
+            if source.as_bytes()[node.end_byte() - 1] == b'}' {
+                let close = node.end_byte() - 1;
+                type_insert = Some(source[..close].rfind('\n').map(|i| i + 1).unwrap_or(0));
+            }
+        }
+
+        Ok(Some(EditSpans {
+            full: TextSpan {
+                start: full_start,
+                end: node.end_byte(),
+            },
+            body,
+            type_insert,
+        }))
     }
 }
 
