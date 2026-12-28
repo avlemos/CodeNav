@@ -2,6 +2,10 @@
 
 Structural code interface for LLM agents. Query and edit codebases at the symbol level instead of grep + reading whole files.
 
+![CodeNav demo: index, search, outline (bodies elided), expand (full source)](docs/demo.gif)
+
+*Demo on the fixture repo — JSON output abbreviated for readability.*
+
 **Supported languages:** Java, Python. The parser architecture is plugin-based (`SourceParser` trait + extension registry) — adding a language only requires a new tree-sitter grammar and parser implementation.
 
 ## Features
@@ -152,7 +156,8 @@ Tests cover: nested classes, generics, enums, records, interfaces with default m
 ├── tests/
 │   └── integration.rs   # Integration tests
 └── docs/
-    └── design.md        # Design documentation
+    ├── design.md        # Design documentation
+    └── demo.gif         # Demo animation
 ```
 
 ## v0 Scope
