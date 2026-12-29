@@ -24,7 +24,7 @@ jobs:
 
       - name: Convert README.md to PDF
         id: convert
-        uses: itext/markdown2pdf@v1
+        uses: itext/markdown2pdf-gh-action@v1.1.0
         with:
           input: 'README.md'
           output: 'docs/README.pdf'
