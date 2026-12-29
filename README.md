@@ -2,7 +2,7 @@
 
 Structural code interface for LLM agents. Query and edit codebases at the symbol level instead of grep + reading whole files.
 
-![CodeNav demo: index, search, outline (bodies elided), expand (full source)](docs/demo.gif)
+![CodeNav demo: index, search, outline, expand, deps, impact, verify, edit, rename, typecheck, watch](docs/demo.gif)
 
 *Demo on the fixture repo — JSON output abbreviated for readability.*
 
