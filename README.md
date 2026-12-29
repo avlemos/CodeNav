@@ -179,19 +179,15 @@ codenav search User --kind class --package com.example
 
 ## Architecture
 
-```
-┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
-│   Java Files    │────▶│   tree-sitter    │────▶│   SQLite DB     │
-│   (.java)       │     │   -java parser   │     │   (symbols,     │
-└─────────────────┘     └──────────────────┘     │    edges,       │
-                                                  │  file_hashes)   │
-                                                  └─────────────────┘
-                                                           │
-                                                           ▼
-                                                  ┌─────────────────┐
-                                                  │  MCP Server     │
-                                                  │  (stdio)        │
-                                                  └─────────────────┘
+```mermaid
+flowchart LR
+    J["Java (.java)"] --> TS["tree-sitter parsers"]
+    R["Rust (.rs)"] --> TS
+    P["Python (.py)"] --> TS
+    TS --> DB[("SQLite DB<br/>symbols · edges · file_hashes")]
+    LSP["LSP enrichment<br/>rust-analyzer · JDT LS · pyright"] --> DB
+    W["watch daemon<br/>incremental reindex"] --> DB
+    DB --> MCP["MCP server (stdio)<br/>search · outline · expand · deps · impact<br/>rename · edit · typecheck · verify"]
 ```
 
 ## Database Schema
