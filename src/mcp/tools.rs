@@ -189,39 +189,35 @@ impl McpTools {
         let mut results = Vec::new();
         
         for id in ids {
-            match self.indexer.db().get_symbol_by_id(&id) {
-                Ok(Some(symbol)) => {
-                    // Read the source file
-                    let full_path = std::path::Path::new(&self.repo_root).join(&symbol.file_path);
-                    match std::fs::read_to_string(&full_path) {
-                        Ok(content) => {
-                            let lines: Vec<&str> = content.lines().collect();
-                            let start_idx = (symbol.start_line - 1) as usize;
-                            let end_idx = (symbol.end_line - 1) as usize;
-                            let source_text = lines
-                                .get(start_idx..=end_idx)
-                                .map(|l| l.join("\n"))
-                                .unwrap_or_default();
-                            
-                            results.push(ExpandedSpan {
-                                id: symbol.id,
-                                fqn: symbol.fqn,
-                                file: symbol.file_path,
-                                start_line: symbol.start_line,
-                                end_line: symbol.end_line,
-                                source: source_text,
-                            });
-                        }
-                        Err(e) => {
-                            return json!({ "error": format!("Failed to read file: {}", e) });
-                        }
-                    }
-                }
-                Ok(None) => {
-                    return json!({ "error": format!("Symbol not found: {}", id) });
+            // resolve_symbol handles both exact IDs and FQN fallback (for
+            // stale content-hash IDs whose symbol still exists).
+            let symbol = match self.resolve_symbol(&id) {
+                Ok(s) => s,
+                Err(e) => return e,
+            };
+            // Read the source file
+            let full_path = std::path::Path::new(&self.repo_root).join(&symbol.file_path);
+            match std::fs::read_to_string(&full_path) {
+                Ok(content) => {
+                    let lines: Vec<&str> = content.lines().collect();
+                    let start_idx = (symbol.start_line - 1) as usize;
+                    let end_idx = (symbol.end_line - 1) as usize;
+                    let source_text = lines
+                        .get(start_idx..=end_idx)
+                        .map(|l| l.join("\n"))
+                        .unwrap_or_default();
+
+                    results.push(ExpandedSpan {
+                        id: symbol.id,
+                        fqn: symbol.fqn,
+                        file: symbol.file_path,
+                        start_line: symbol.start_line,
+                        end_line: symbol.end_line,
+                        source: source_text,
+                    });
                 }
                 Err(e) => {
-                    return json!({ "error": e.to_string() });
+                    return json!({ "error": format!("Failed to read file: {}", e) });
                 }
             }
         }
@@ -354,21 +350,18 @@ impl McpTools {
             return Ok(s);
         }
         let fqn = id_or_fqn.split('#').next().unwrap_or(id_or_fqn);
-        let found = self
-            .indexer
-            .db()
-            .search_symbols(fqn, None, None, 1)
-            .unwrap_or_default();
-        found
-            .into_iter()
-            .next()
-            .ok_or_else(|| {
-                if id_or_fqn.contains('/') {
-                    json!({ "error": format!("Symbol not found: {}. Expected a symbol ID or FQN; for files, use codenav_outline (absolute paths under the repo root are accepted).", id_or_fqn) })
-                } else {
-                    json!({ "error": format!("Symbol not found: {}", id_or_fqn) })
-                }
-            })
+        // Exact FQN lookup: substring search can miss the exact match when
+        // limited (e.g. a type's many members crowd out the type itself),
+        // and returning an arbitrary substring match resolves to the wrong
+        // symbol. Exact ID -> exact FQN -> actionable error.
+        if let Ok(Some(s)) = self.indexer.db().get_symbol_by_fqn(fqn) {
+            return Ok(s);
+        }
+        Err(if id_or_fqn.contains('/') {
+            json!({ "error": format!("Symbol not found: {}. Expected a symbol ID or FQN; for files, use codenav_outline (absolute paths under the repo root are accepted).", id_or_fqn) })
+        } else {
+            json!({ "error": format!("Symbol not found: {}. Symbol IDs are FQN#content-hash and change when content changes — re-run codenav_search to get the current ID.", id_or_fqn) })
+        })
     }
 
     /// codenav_impact — what breaks if this symbol changes?

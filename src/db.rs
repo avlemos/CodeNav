@@ -338,6 +338,33 @@ impl Database {
         }
     }
 
+    /// Exact FQN lookup (unlike search_symbols, which is a LIKE substring
+    /// query and can miss the exact match when limited).
+    pub fn get_symbol_by_fqn(&self, fqn: &str) -> Result<Option<Symbol>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, fqn, kind, file_path, start_line, end_line, signature, javadoc, javadoc_summary, parent_id, package_name, content_hash FROM symbols WHERE fqn = ?1"
+        )?;
+        let mut rows = stmt.query(params![fqn])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(Symbol {
+                id: row.get(0)?,
+                fqn: row.get(1)?,
+                kind: SymbolKind::from_str_lossy(&row.get::<_, String>(2)?),
+                file_path: row.get(3)?,
+                start_line: row.get(4)?,
+                end_line: row.get(5)?,
+                signature: row.get(6)?,
+                javadoc: row.get(7)?,
+                javadoc_summary: row.get(8)?,
+                parent_id: row.get(9)?,
+                package_name: row.get(10)?,
+                content_hash: row.get(11)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
     pub fn get_symbols_by_file(&self, file_path: &str) -> Result<Vec<Symbol>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, fqn, kind, file_path, start_line, end_line, signature, javadoc, javadoc_summary, parent_id, package_name, content_hash FROM symbols WHERE file_path = ?1"

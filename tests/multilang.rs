@@ -296,3 +296,43 @@ fn test_outline_nonexistent_file_error() {
     );
     println!("Nonexistent-file error OK");
 }
+
+#[test]
+fn test_expand_fqn_fallback_and_stale_hash() {
+    let repo = fixtures_root()
+        .join("java-repo")
+        .to_string_lossy()
+        .to_string();
+    let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
+    indexer.index_repo(&repo, false).expect("Failed to index");
+    let tools = McpTools::new(indexer, repo);
+
+    // FQN without hash works.
+    let res = tools.expand(vec!["com.example.core.BaseEntity".to_string()]);
+    assert!(res.get("error").is_none(), "FQN expand failed: {}", res);
+    let results = res["results"].as_array().unwrap();
+    assert_eq!(results[0]["fqn"].as_str(), Some("com.example.core.BaseEntity"));
+
+    // Stale hash (valid FQN, wrong hash) falls back to the exact FQN match,
+    // not a substring match like a member method.
+    let res = tools.expand(vec!["com.example.core.BaseEntity#deadbeef".to_string()]);
+    assert!(res.get("error").is_none(), "Stale-hash expand failed: {}", res);
+    let results = res["results"].as_array().unwrap();
+    assert_eq!(results[0]["fqn"].as_str(), Some("com.example.core.BaseEntity"));
+    assert!(results[0]["source"]
+        .as_str()
+        .unwrap()
+        .contains("abstract class BaseEntity"));
+
+    // Nonexistent symbol gives an actionable error.
+    let res = tools.expand(vec!["com.example.Nope#12345678".to_string()]);
+    assert!(
+        res["error"]
+            .as_str()
+            .map(|e| e.contains("codenav_search"))
+            .unwrap_or(false),
+        "Expected actionable error: {}",
+        res
+    );
+    println!("Expand FQN fallback OK");
+}
