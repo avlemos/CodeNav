@@ -104,8 +104,8 @@ impl McpTools {
                 Err(e) => return json!({ "error": e.to_string() }),
             };
             if file_symbols.is_empty() {
-                // Distinguish "not indexed" from "indexed but no symbols"
-                // so agents know whether to reindex.
+                // Three-way distinction so agents know the correct remedy:
+                // file missing on disk vs. not indexed vs. no symbols.
                 let indexed = self
                     .indexer
                     .db()
@@ -113,11 +113,15 @@ impl McpTools {
                     .ok()
                     .flatten()
                     .is_some();
-                return json!({ "error": if indexed {
-                    format!("File indexed but contains no symbols: {}", path)
-                } else {
+                let exists = std::path::Path::new(&self.repo_root).join(&path).exists();
+                let msg = if !exists {
+                    format!("File does not exist on disk: {}", path)
+                } else if !indexed {
                     format!("File not indexed: {} — run `codenav index` to refresh the index", path)
-                }});
+                } else {
+                    format!("File indexed but contains no symbols: {}", path)
+                };
+                return json!({ "error": msg });
             }
             // Find the top-level type in this file (Java class/interface,
             // Rust struct/enum/trait/union, Python class, ...).

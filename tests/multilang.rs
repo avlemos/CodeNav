@@ -263,7 +263,8 @@ fn test_outline_not_indexed_file_error() {
     let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
     indexer.index_repo(&repo, false).expect("Failed to index");
     let tools = McpTools::new(indexer, repo);
-    let res = tools.outline("src/does/not/exist.java".to_string());
+    // pom.xml exists on disk but is not a indexed source file.
+    let res = tools.outline("pom.xml".to_string());
     assert!(
         res["error"]
             .as_str()
@@ -273,4 +274,25 @@ fn test_outline_not_indexed_file_error() {
         res
     );
     println!("Not-indexed error OK");
+}
+
+#[test]
+fn test_outline_nonexistent_file_error() {
+    let repo = fixtures_root()
+        .join("java-repo")
+        .to_string_lossy()
+        .to_string();
+    let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
+    indexer.index_repo(&repo, false).expect("Failed to index");
+    let tools = McpTools::new(indexer, repo);
+    let res = tools.outline("src/does/not/exist.java".to_string());
+    assert!(
+        res["error"]
+            .as_str()
+            .map(|e| e.contains("does not exist on disk"))
+            .unwrap_or(false),
+        "Expected nonexistent-file error: {}",
+        res
+    );
+    println!("Nonexistent-file error OK");
 }
