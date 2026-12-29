@@ -228,3 +228,49 @@ fn test_outline_accepts_absolute_and_relative_paths() {
     assert_eq!(res["fqn"].as_str(), Some("com.example.util.StringUtils"));
     println!("Outline absolute/relative path handling OK");
 }
+
+#[test]
+fn test_outline_rust_struct_with_impl_methods() {
+    let repo = fixtures_root()
+        .join("rust-repo")
+        .to_string_lossy()
+        .to_string();
+    let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
+    indexer.index_repo(&repo, false).expect("Failed to index");
+    let tools = McpTools::new(indexer, repo);
+
+    let res = tools.outline("src/geometry.rs".to_string());
+    assert!(res.get("error").is_none(), "Outline failed: {}", res);
+    assert_eq!(res["fqn"].as_str(), Some("crate::geometry::Point"));
+    let members = res["members"].as_array().expect("members");
+    let names: Vec<&str> = members
+        .iter()
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    for expected in ["x", "y", "new", "distance"] {
+        assert!(names.contains(&expected), "Expected member {} in {:?}", expected, names);
+    }
+    assert!(!names.contains(&"origin"), "Free function must not be a member: {:?}", names);
+    println!("Rust struct outline OK: {:?}", names);
+}
+
+#[test]
+fn test_outline_not_indexed_file_error() {
+    let repo = fixtures_root()
+        .join("java-repo")
+        .to_string_lossy()
+        .to_string();
+    let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
+    indexer.index_repo(&repo, false).expect("Failed to index");
+    let tools = McpTools::new(indexer, repo);
+    let res = tools.outline("src/does/not/exist.java".to_string());
+    assert!(
+        res["error"]
+            .as_str()
+            .map(|e| e.contains("not indexed"))
+            .unwrap_or(false),
+        "Expected not-indexed error: {}",
+        res
+    );
+    println!("Not-indexed error OK");
+}

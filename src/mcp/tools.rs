@@ -7,6 +7,17 @@ pub struct McpTools {
     repo_root: String,
 }
 
+/// Type-like symbol kinds eligible as an outline root. Includes
+/// language-specific kinds (Rust struct/trait/union) via Other.
+fn is_type_kind(kind: &crate::models::SymbolKind) -> bool {
+    use crate::models::SymbolKind;
+    match kind {
+        SymbolKind::Class | SymbolKind::Interface | SymbolKind::Enum | SymbolKind::Record => true,
+        SymbolKind::Other(s) => matches!(s.as_str(), "struct" | "trait" | "union"),
+        _ => false,
+    }
+}
+
 impl McpTools {
     pub fn new(indexer: Indexer, repo_root: String) -> Self {
         McpTools { indexer, repo_root }
@@ -93,11 +104,25 @@ impl McpTools {
                 Err(e) => return json!({ "error": e.to_string() }),
             };
             if file_symbols.is_empty() {
-                return json!({ "error": format!("Symbol not found: {}", path) });
+                // Distinguish "not indexed" from "indexed but no symbols"
+                // so agents know whether to reindex.
+                let indexed = self
+                    .indexer
+                    .db()
+                    .get_file_hash(&path)
+                    .ok()
+                    .flatten()
+                    .is_some();
+                return json!({ "error": if indexed {
+                    format!("File indexed but contains no symbols: {}", path)
+                } else {
+                    format!("File not indexed: {} — run `codenav index` to refresh the index", path)
+                }});
             }
-            // Find the top-level class in this file
+            // Find the top-level type in this file (Java class/interface,
+            // Rust struct/enum/trait/union, Python class, ...).
             let top_level = file_symbols.iter()
-                .find(|s| s.parent_id.is_none() && (s.kind == crate::models::SymbolKind::Class || s.kind == crate::models::SymbolKind::Interface))
+                .find(|s| s.parent_id.is_none() && is_type_kind(&s.kind))
                 .or_else(|| file_symbols.first());
             return self.build_outline(top_level.unwrap());
         }
@@ -106,10 +131,26 @@ impl McpTools {
     }
 
     fn build_outline(&self, symbol: &crate::models::Symbol) -> serde_json::Value {
-        let children = match self.indexer.db().get_children(&symbol.id) {
+        let mut children = match self.indexer.db().get_children(&symbol.id) {
             Ok(c) => c,
             Err(e) => return json!({ "error": e.to_string() }),
         };
+        // Include members whose FQN is nested under this type but whose
+        // parent_id is not set — e.g. Rust impl-block methods (impl items
+        // create no symbol of their own).
+        let prefix_colon = format!("{}::", symbol.fqn);
+        let prefix_dot = format!("{}.", symbol.fqn);
+        if let Ok(file_symbols) = self.indexer.db().get_symbols_by_file(&symbol.file_path) {
+            for s in file_symbols {
+                if s.parent_id.is_none()
+                    && s.id != symbol.id
+                    && (s.fqn.starts_with(&prefix_colon) || s.fqn.starts_with(&prefix_dot))
+                    && !children.iter().any(|c| c.id == s.id)
+                {
+                    children.push(s);
+                }
+            }
+        }
         
         let imports = self.indexer.db().get_imports(&symbol.file_path).unwrap_or_default();
         let superclass = self.indexer.db().get_extends(&symbol.id).ok().flatten();
@@ -120,7 +161,7 @@ impl McpTools {
             .map(|c| MemberInfo {
                 id: c.id.clone(),
                 kind: c.kind.as_str().to_string(),
-                name: c.fqn.split('.').last().unwrap_or(&c.fqn).to_string(),
+                name: c.fqn.rsplit(['.', ':']).next().unwrap_or(&c.fqn).to_string(),
                 signature: c.signature.clone(),
                 line_count: c.end_line - c.start_line + 1,
             })
