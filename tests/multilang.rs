@@ -336,3 +336,68 @@ fn test_expand_fqn_fallback_and_stale_hash() {
     );
     println!("Expand FQN fallback OK");
 }
+
+#[test]
+fn test_rust_module_constants_indexed() {
+    let repo = fixtures_root()
+        .join("rust-repo")
+        .to_string_lossy()
+        .to_string();
+    let mut indexer = Indexer::in_memory().expect("Failed to create indexer");
+    indexer.index_repo(&repo, false).expect("Failed to index");
+    let tools = McpTools::new(indexer, repo);
+
+    // Module-level pub const.
+    let res = tools.search("MODULE_PI".to_string(), Some("constant".to_string()), None, Some(5));
+    let results = res["results"].as_array().expect("Expected results");
+    assert!(
+        results
+            .iter()
+            .any(|r| r["fqn"].as_str() == Some("crate::geometry::MODULE_PI")),
+        "Expected crate::geometry::MODULE_PI constant, got {:?}",
+        results
+    );
+
+    // Module-level private const.
+    let res = tools.search("MAX_POINTS".to_string(), Some("constant".to_string()), None, Some(5));
+    let results = res["results"].as_array().expect("Expected results");
+    assert!(
+        results
+            .iter()
+            .any(|r| r["fqn"].as_str() == Some("crate::geometry::MAX_POINTS")),
+        "Expected crate::geometry::MAX_POINTS constant, got {:?}",
+        results
+    );
+
+    // Module-level static.
+    let res = tools.search("GLOBAL_OFFSET".to_string(), Some("static".to_string()), None, Some(5));
+    let results = res["results"].as_array().expect("Expected results");
+    assert!(
+        results
+            .iter()
+            .any(|r| r["fqn"].as_str() == Some("crate::geometry::GLOBAL_OFFSET")),
+        "Expected crate::geometry::GLOBAL_OFFSET static, got {:?}",
+        results
+    );
+
+    // Associated const in impl block is scoped under the type.
+    let res = tools.search("DEFAULT_R".to_string(), Some("constant".to_string()), None, Some(5));
+    let results = res["results"].as_array().expect("Expected results");
+    assert!(
+        results
+            .iter()
+            .any(|r| r["fqn"].as_str() == Some("crate::geometry::Point::DEFAULT_R")),
+        "Expected crate::geometry::Point::DEFAULT_R constant, got {:?}",
+        results
+    );
+
+    // Expand by FQN returns the source span.
+    let res = tools.expand(vec!["crate::geometry::MODULE_PI".to_string()]);
+    assert!(res.get("error").is_none(), "Expand by FQN failed: {}", res);
+    let results = res["results"].as_array().unwrap();
+    assert!(results[0]["source"]
+        .as_str()
+        .unwrap()
+        .contains("MODULE_PI"));
+    println!("Rust module constants indexing OK");
+}

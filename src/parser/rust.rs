@@ -149,6 +149,16 @@ impl RustParser {
                     self.extract_call_edges(body, source, file_path, &id, edges)?;
                 }
             }
+            "const_item" | "static_item" => {
+                let kind = if node.kind() == "const_item" {
+                    "constant"
+                } else {
+                    "static"
+                };
+                let symbol =
+                    self.extract_constant(node, source, file_path, scope, package, parent_id, kind)?;
+                symbols.push(symbol);
+            }
             "use_declaration" => {
                 if let Ok(text) = node.utf8_text(source.as_bytes()) {
                     let mut target = text.trim();
@@ -222,6 +232,35 @@ impl RustParser {
         };
         let doc = self.extract_doc(node, source);
         self.make_symbol(fqn, SymbolKind::Method, source, node, file_path, package, parent_id, signature, doc)
+    }
+
+    /// Module-level `const` / `static` items and associated constants in impl blocks.
+    fn extract_constant(
+        &self,
+        node: Node,
+        source: &str,
+        file_path: &str,
+        scope: &str,
+        package: &str,
+        parent_id: Option<&str>,
+        kind: &str,
+    ) -> Result<Symbol> {
+        let name_node = node.child_by_field_name("name").context("Constant missing name")?;
+        let name = name_node.utf8_text(source.as_bytes())?;
+        let fqn = format!("{}::{}", scope, name);
+        let signature = Some(node.utf8_text(source.as_bytes())?.to_string());
+        let doc = self.extract_doc(node, source);
+        self.make_symbol(
+            fqn,
+            SymbolKind::Other(kind.to_string()),
+            source,
+            node,
+            file_path,
+            package,
+            parent_id,
+            signature,
+            doc,
+        )
     }
 
     /// Struct fields (`field_declaration_list` children).
