@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package binary
+        shell: bash
+        run: |
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64) plat="x86_64" ;;
+            arm64|aarch64) plat="arm64" ;;
+            *) plat="$arch" ;;
+          esac
+          if [[ "${{ matrix.os }}" == macos* ]]; then
+            name="codenav-macos-$plat"
+          else
+            name="codenav-linux-$plat"
+          fi
+          tar czf "$name.tar.gz" -C target/release codenav
+          echo "Packaged $name.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.os }}
+          path: "*.tar.gz"
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create release and upload binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            --title "CodeNav ${{ github.ref_name }}" \
+            --notes-file RELEASE_NOTES.md \
+            --verify-tag
+          gh release upload "${{ github.ref_name }}" release-assets/*.tar.gz
+          gh release view "${{ github.ref_name }}"
