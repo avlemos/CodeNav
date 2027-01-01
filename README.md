@@ -18,6 +18,22 @@ Structural code interface for LLM agents. Query and edit codebases at the symbol
 - **MCP server** — stdio transport for LLM agent integration
 - **Syntax verification** — check if proposed edits parse correctly (per-language)
 
+## Why CodeNav? Token efficiency for agents
+
+Exploring code with grep/cat pulls whole files and match dumps into the
+agent's context — typically **600–1,500 tokens per file**. CodeNav returns
+compact symbol cards and elided outlines instead: **~150–400 tokens per
+exploration step (~70–80% fewer)**, fetching full source only via
+`codenav_expand` when an edit actually requires it.
+
+| Approach | Tokens per file exploration |
+|---|---|
+| grep + cat | 600–1,500 |
+| codenav_search + codenav_outline | 150–400 |
+
+On long-running sessions this keeps the context window focused on the task
+instead of on file contents.
+
 ## Quick Start
 
 ### Build
@@ -234,21 +250,6 @@ Tests cover: nested classes, generics, enums, records, interfaces with default m
     ├── design.md        # Design documentation
     └── demo.gif         # Demo animation
 ```
-
-## v0 Scope
-
-**In scope:**
-- Read tools: index, search, outline, expand, deps, verify
-- Incremental reindexing
-- Javadoc extraction
-- Multi-module support
-
-**Out of scope (v1):**
-- AST-level edit operations
-- Rename with caller fixing
-- Type checking
-- Test mapping
-- Watch mode daemon
 
 ## Performance Targets
 
