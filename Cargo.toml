@@ -2,6 +2,11 @@
 name = "codenav"
 version = "0.1.0"
 edition = "2024"
+description = "Structural code interface for LLM agents: symbol-level search, navigation, and safe edits over MCP (Java, Rust, Python)"
+license = "MIT"
+repository = "https://github.com/avlemos/CodeNav"
+keywords = ["mcp", "llm", "code-navigation", "tree-sitter", "lsp"]
+categories = ["development-tools"]
 
 [dependencies]
 # Parsing

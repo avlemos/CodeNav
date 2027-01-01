@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-analyzer
+
+      # Tests spawn rust-analyzer by name; make it resolvable via PATH.
+      - name: Add rust-analyzer to PATH
+        run: echo "$(dirname "$(rustup which rust-analyzer)")" >> "$GITHUB_PATH"
+
+      - uses: Swatinem/rust-cache@v2
+
+      # LSP test backends (tests spawn them from these default locations):
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install JDT LS
+        run: |
+          mkdir -p ~/.local/share/codenav/jdtls
+          curl -sL -o /tmp/jdtls.tar.gz \
+            https://download.eclipse.org/jdtls/milestones/1.60.0/jdt-language-server-1.60.0-202606262232.tar.gz
+          tar xzf /tmp/jdtls.tar.gz -C ~/.local/share/codenav/jdtls
+
+      - name: Install pyright
+        run: npm install --prefix ~/.local/share/codenav/pyright pyright
+
+      - name: Run tests
+        run: cargo test --release

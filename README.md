@@ -1,5 +1,7 @@
 # CodeNav
 
+![CI](https://github.com/avlemos/CodeNav/actions/workflows/ci.yml/badge.svg)
+
 Structural code interface for LLM agents. Query and edit codebases at the symbol level instead of grep + reading whole files.
 
 ![CodeNav demo: index, search, outline, expand, deps, impact, verify, edit, rename, typecheck, watch](docs/demo.gif)
