@@ -91,10 +91,17 @@ impl McpTools {
 
     pub fn outline(&self, path: String) -> serde_json::Value {
         let path = self.normalize_path(&path);
+        // Exact FQN match takes priority over fuzzy search, which can return
+        // a different symbol sharing the prefix (e.g. User vs UserRepository)
+        // depending on row order.
+        let exact = self.indexer.db().get_symbol_by_fqn(&path).ok().flatten();
         // Try to find symbol by FQN or file path
-        let symbols = match self.indexer.db().search_symbols(&path, None, None, 1) {
-            Ok(s) => s,
-            Err(e) => return json!({ "error": e.to_string() }),
+        let symbols = match exact {
+            Some(s) => vec![s],
+            None => match self.indexer.db().search_symbols(&path, None, None, 1) {
+                Ok(s) => s,
+                Err(e) => return json!({ "error": e.to_string() }),
+            },
         };
         
         if symbols.is_empty() {
