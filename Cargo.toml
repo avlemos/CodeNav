@@ -41,9 +41,6 @@ walkdir = "2.0"
 # Parallel processing
 rayon = "1.0"
 
-# Time
-chrono = "0.4"
-
 # MCP (we'll implement stdio transport manually per spec 2025-06)
 
 [dev-dependencies]
